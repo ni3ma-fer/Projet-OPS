@@ -153,6 +153,10 @@ Ce ne sont pas des tests : ils vérifient des **faits sur les vraies données**.
 
 `data/rapports/qualite-AAAA-MM-JJ.md` (`RAPPORTS_DIR`), réécrit à chaque passage et cumulé sur la
 journée (UTC). Le bilan de chaque passage est aussi archivé en JSON dans `passages_qualite.bilan`.
+
+- **Où est l'archive :** `data/` est un volume d'exploitation, pas versionné. Un fichier est gardé par jour, pendant 90 jours (voir `docs/donnees.md`).
+- **Exemple versionné pour le rendu :** [`docs/exemples/qualite-2026-11-30.md`](exemples/qualite-2026-11-30.md) est une copie telle quelle d'un vrai rapport, celui du 30/11 après 15 passages.
+- **Lecture de cet exemple :** il cumule les passages de la journée. Les rejets du matin ont été faits avant les ajustements de R04, R05, R09 et R10 notés dans le journal, et les articles déjà traités ne sont pas rejugés.
 Le rapport donne :
 
 - entrés, gardés, rejetés et le taux de rejet ;

@@ -133,6 +133,8 @@ passage (`nom`, `ok`, `valeur`, `seuil`, `detail`).
 | Rapports de qualité | 90 jours | à purger avec les éditions (TD 7) |
 | Éditions HTML | 30 jours en ligne | au-delà, déplacées vers un stockage froid (à mettre en place avec la publication) |
 
+**Pourquoi 48 h de brut, et pas 90 jours comme l'exemple de l'énoncé :** les CGU de La Tribune limitent la conservation des contenus téléchargés à 48 h (la clause la plus stricte de nos sources, voir `docs/cadrage.md`), et le brut ne sert qu'à rejouer le nettoyage d'une édition qui ne porte que sur les dernières 24 h, ce que 48 h couvrent avec un jour de marge en cas de panne, tandis que ce qui doit durer (titre, extrait, lien, date, source) est conservé 90 jours dans `articles_propres`.
+
 **Ce qu'on ne stocke pas :**
 - le texte intégral, les images et les commentaires ;
 - le nom de l'auteur ;
