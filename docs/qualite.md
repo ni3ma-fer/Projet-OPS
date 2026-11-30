@@ -1,6 +1,6 @@
 # Qualité des données : pollueurs et règles d'exclusion
 
-> Brouillon du TD 4, étape 1. Les règles (R01, R02…) seront ajoutées à l'étape 3.
+> TD 4 : étape 1 (constats, pollueurs), puis étapes 2 à 5 (normalisation, règles, contrôles, rapport).
 > Source des constats : `scripts/explorer_brut.py` sur le brut du 30/11/2026 (premier passage de 9 h 31 : 650 items, 23 sources ; 686 items à 10 h).
 
 ## Constats sur le brut du 30/11
@@ -73,7 +73,100 @@ Les lignes ci-dessous sont des hypothèses tirées de 24 h de données (un seul 
 - **Doublon entre titres d'un même groupe** : garder une seule ligne et compter les reprises, ou rejeter les autres ? Le rapport doit dire combien de reprises on écarte.
 - **Un même événement couvert par des journaux différents** (par exemple la convention des jeunes du RN, ou « 14 sportifs français arrêtés au Chili », Jaccard 0,86) : c'est du regroupement par thème, qui relève du TD 5, pas du nettoyage.
 
+## Normalisation (étape 2)
+
+Une fonction pure par transformation (`src/gazette/normalisation.py`), un test par fonction
+(`tests/test_normalisation.py`). Appliquées dans cet ordre à `titre`, `resume` et `rubrique` :
+
+| Fonction | Ce qu'elle fait | Exemple |
+|---|---|---|
+| `retirer_html` | balises remplacées par un espace | `<p>Le <b>Sénat</b></p>` → `Le Sénat` |
+| `decoder_entites` | entités HTML décodées | `&laquo;&nbsp;oui&nbsp;&raquo;` → `« oui »` |
+| `reparer_encodage` | UTF-8 relu en CP1252 réparé, séquence par séquence (un texte sain n'est pas touché) | `Ã‰lections` → `Élections` |
+| `normaliser_espaces` | espaces insécables (320 titres le 30/11), tabulations, retours → un espace | `Prix : 10` |
+| `borner` | extrait coupé à 300 caractères sur une fin de mot, terminé par `…` | |
+| `date_utc` | date ISO 8601 convertie en UTC ; sans fuseau = UTC ; illisible = `None` | `10:00+01:00` → `09:00+00:00` |
+| `cle_titre` | clé de dédoublonnage : sans surtitre (`Justice. `), sans accents ni ponctuation, minuscules | `Justice. L'OM gagne !` → `l om gagne` |
+
+## Règles d'exclusion (étape 3)
+
+Code : `src/gazette/regles.py` (regex, listes et seuils en tête de fichier). Tests : `tests/test_regles.py`
+sur la fixture `tests/fixtures/brut_pollue.jsonl`. Un article rejeté porte **une seule règle** : la
+première qui répond, dans l'ordre du tableau (champs inutilisables d'abord, puis contenu, puis doublons).
+La numérotation envisagée à l'étape 1 (R10/R11 pour les doublons) devient R09/R10.
+
+| Ordre | Règle | Ce qu'elle écarte | Pourquoi | Exemple (brut du 30/11) |
+|---|---|---|---|---|
+| 1 | `R06_titre_vide` | titre vide après nettoyage | rien à afficher, rien à regrouper | garde-fou (0 le 30/11) |
+| 2 | `R07_date_future` | date > maintenant + 5 min, ou date absente / illisible | fausse la fraîcheur de l'édition | garde-fou (0 le 30/11) |
+| 3 | `R08_encodage` | encodage encore cassé après réparation (`Ã©`, `�`) | titre illisible dans l'édition | garde-fou (0 le 30/11) |
+| 4 | `R01_publi` | publi-reportage, contenu sponsorisé ou partenaire, bons plans, « notre sélection », code promo (titre, lien ou rubrique) | contenu commercial, pas de l'information | L'Opinion, « Cognac, whisky... Notre sélection de spiritueux » |
+| 5 | `R02_horoscope_tv` | horoscope, programme télé, `tvmag.`, `/programme-tv/` | hors actualité | Le Figaro, `tvmag.lefigaro.fr/programme-tv/actu-tele/…` |
+| 6 | `R03_jeux` | titre **commençant** par Quiz, Jeu-concours, Mots croisés, Sudoku… ou lien `/quiz/`, `/jeux-concours/` | un jeu n'est pas une info ; le mot seul ne suffit pas (« remporte le concours Maestro Chef » est gardé) | Le Progrès, « Quiz. Aurez-vous un sans-faute… » |
+| 7 | `R04_format` | titre commençant par PODCAST, Photos, Diaporama, En images | contenu non textuel : l'extrait ne dit rien du sujet. **VIDÉO est gardé** (l'article porte un vrai sujet) | L'Indépendant, « PODCAST - Nos premières impressions sur GTA VI » |
+| 8 | `R05_rubrique` | rubriques People, Insolite, Horoscope, Jeux, 'O2 week-end, Actu télé ; surtitre `Insolite.` / `People.` | hors périmètre d'une gazette d'actualité. **Magazine Lifestyle n'est pas exclue** : elle contient « Heures creuses, prix du gaz, hausse du Smic » | Midi Libre, « Axelle Red chute en plein concert » (People) |
+| 9 | `R09_doublon_exact` | même `cle_titre` qu'un article déjà gardé (ce passage ou les 48 h précédentes) | une reprise ne doit pas compter six fois dans un thème | « Justice. Procès de Nicolas Sarkozy : le début de la fin » ×6 (EBRA) |
+| 10 | `R10_doublon_approx` | Jaccard sur les mots des clés ≥ 0,8 (titres d'au moins 4 mots) | dépêche reprise « à deux mots près » | HuffPost « Au Chili, 14 sportifs français arrêtés… » ≈ Libération (0,86) |
+
+**Quel doublon est gardé ?** Les articles sont traités du plus ancien au plus récent : l'original est
+gardé, les reprises sont rejetées avec, dans `rejets.detail`, la source de l'article gardé.
+
+**Essai sur le brut du 30/11 (649 items) :** 578 gardés, 71 rejetés (11 %) : R09 ×42, R05 ×15, R03 ×5,
+R04 ×5, R02 ×2, R01 ×1, R10 ×1. Aucun faux positif sur les cas pièges (Magazine Lifestyle, concours
+Maestro Chef, vidéos HuffPost).
+
+**À surveiller dans les rapports :** `R05_rubrique` écarte aussi des reportages locaux classés
+« Insolite » par EBRA (« Hautes-Alpes. Trois mois sans voir le soleil dans ce hameau ») : candidate
+naturelle au premier ajustement.
+
+## Contrôles de qualité (étape 4)
+
+Tâche `controler` du DAG `collecte_sources`, après `nettoyer`, à chaque passage (toutes les 30 min).
+Ce ne sont pas des tests : ils vérifient des **faits sur les vraies données**.
+
+| Fait | Mesure | Seuil |
+|---|---|---|
+| `aucune_date_future` | articles propres datés après maintenant + 5 min | 0 |
+| `aucun_titre_vide` | articles propres au titre vide | 0 |
+| `taux_rejet_par_source` | rejetés / entrés du jour, pour chaque source d'au moins 5 items | ≤ 0,8 (`QUALITE_SEUIL_REJET`) |
+| `articles_propres_alimentee` | articles propres ajoutés depuis 24 h | ≥ 1 |
+
+- **Outil : assertions maison.** Quatre requêtes SQL et des seuils ne justifient pas d'ajouter Great
+  Expectations ou Soda (dépendances lourdes) à l'image Airflow. À réévaluer si les contrôles se multiplient.
+- **Résultats :** table `controles` (historique par passage), métriques au format Prometheus dans
+  `data/metriques/qualite.prom` (collectées au TD 8), ligne JSON `controles_qualite` dans les journaux.
+- **Alerte :** si un fait est faux, message vers le webhook Discord ou Slack (`ALERTE_WEBHOOK_URL`) et
+  tâche en rouge dans Airflow. Anti-spam : la même alerte au plus une fois toutes les 6 h ; un nouveau
+  fait faux part tout de suite.
+- **Déclencher l'alerte pour de vrai :** `QUALITE_SEUIL_REJET=0.01` dans `.env` puis
+  `docker compose up -d airflow` (un vrai fait devient faux), ou
+  `docker exec gazette-airflow python -m gazette.controles --test-alerte`.
+
+## Rapport de qualité (étape 5)
+
+`data/rapports/qualite-AAAA-MM-JJ.md` (`RAPPORTS_DIR`), réécrit à chaque passage et cumulé sur la
+journée (UTC). Le bilan de chaque passage est aussi archivé en JSON dans `passages_qualite.bilan`.
+Le rapport donne :
+
+- entrés, gardés, rejetés et le taux de rejet ;
+- les rejets **par règle** (y compris les règles à 0) ;
+- les rejets **par source**, triés par taux de rejet décroissant, avec les règles qui ont joué ;
+- les **cinq rejets les plus fréquents** (règle, source, nombre, exemple, pourquoi) ;
+- l'état des contrôles du dernier passage.
+
+Une règle trop gourmande se voit à deux endroits : sa part dans « par règle », et une source en tête
+du tableau « par source ».
+
+## Journal des ajustements
+
+À remplir après chaque lecture du rapport : date, règle, ce qui a changé, pourquoi, effet mesuré.
+
+| Date | Règle | Changement | Pourquoi | Effet |
+|---|---|---|---|---|
+| 30/11 | `R03_jeux` | le mot « concours » seul ne suffit plus, il faut un préfixe de titre | « remporte le concours Maestro Chef » est une information | 1 faux positif évité |
+| 30/11 | `R05_rubrique` | « Magazine Lifestyle » retirée des rubriques exclues | elle contient de l'actualité pratique | « Heures creuses, prix du gaz… » gardé |
+
 ## À faire ensuite
 
-- Étape 3 : numéroter les règles, donner pour chacune ce qu'elle écarte, pourquoi et un exemple, et vérifier avec le script qu'elles ne sont pas trop gourmandes.
-- Après trois matins de rapports, ajuster au moins une règle et noter ici ce qui a changé et pourquoi.
+- Lire le rapport trois matins de suite et ajuster au moins une règle (journal ci-dessus).
+- Trancher en équipe : La Tribune « Premium », `R05` sur Insolite, garder ou non les `VIDÉO`.
