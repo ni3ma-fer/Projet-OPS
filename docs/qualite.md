@@ -59,14 +59,16 @@ Les lignes ci-dessous sont des hypothèses tirées de 24 h de données (un seul 
 |---|---|---|---|---|---|
 | 1 | L'Est Républicain, Le Progrès, Le Bien Public… | « Quiz. Aurez-vous un sans-faute à ce questionnaire de culture générale et d'orthographe ? » (×5 sources) | Jeu | Pas une information, rubrique Magazine Lifestyle | R03_jeux : titre commençant par `Quiz` |
 | 2 | Le Républicain Lorrain | « Quiz. Êtes-vous incollable sur l'actualité en Lorraine en novembre ? » | Jeu | Idem | R03_jeux |
-| 3 | Le Figaro | `tvmag.lefigaro.fr/programme-tv/people/…` (Iris Mittenaere et Antoine Dupont) | Programme TV / people | Lien du site TV Mag, pas de l'actualité du jour | R02_tv : domaine `tvmag.` ou chemin `/programme-tv/` |
+| 3 | Le Figaro | `tvmag.lefigaro.fr/programme-tv/people/…` (Iris Mittenaere et Antoine Dupont) | Programme TV / people | Lien du site TV Mag, pas de l'actualité du jour | R02_horoscope_tv : domaine `tvmag.` ou chemin `/programme-tv/` |
 | 4 | L'Indépendant | « PODCAST - Nos premières impressions sur GTA VI » | Podcast | Contenu audio : résumé d'environ 220 caractères, mais non textuel | R04_format : préfixe `PODCAST` |
-| 5 | La Dépêche du Midi, L'Indépendant | « VIDEO. France-Afrique du Sud : "Quelqu'un peut m'expliquer ?"… » (×4) | Vidéo | Contenu vidéo : résumé d'environ 210 caractères, mais l'article est une vidéo | R04_format : préfixe `VIDÉO`/`VIDEO` (à décider : écarter ou garder) |
-| 6 | L'Est Républicain | « Photos. Haut-Doubs : le barrage du Châtelot déborde… » | Galerie photos | Contenu non textuel | R04_format : préfixe `Photos` |
-| 7 | Est Républicain, Progrès, Dauphiné… | « Insolite. La tarte de la dépression tu m'étonnes… » (×6 sources, 13 items Insolite) | Insolite / buzz | Faible valeur pour une gazette de thèmes | R05_rubrique : rubrique `Insolite` (à décider) |
+| 5 | La Dépêche du Midi, L'Indépendant | « VIDEO. France-Afrique du Sud : "Quelqu'un peut m'expliquer ?"… » (×4) | Vidéo | Contenu vidéo : résumé d'environ 210 caractères, mais l'article est une vidéo | R04_format : préfixe `VIDÉO`/`VIDEO` (décision : gardée, voir le journal) |
+| 6 | L'Est Républicain | « Photos. Haut-Doubs : le barrage du Châtelot déborde… » | Galerie photos | Contenu non textuel | R04_format : préfixe `Photos` (décision : gardée, voir le journal) |
+| 7 | Est Républicain, Progrès, Dauphiné… | « Insolite. La tarte de la dépression tu m'étonnes… » (×6 sources, 13 items Insolite) | Insolite / buzz | Faible valeur pour une gazette de thèmes | R05_rubrique : surtitre `Insolite.` (la rubrique seule est gardée, voir le journal) |
 | 8 | Midi Libre, La Dépêche du Midi | « Axelle Red chute en plein concert… », « Vianney prend parti… » | People | Hors périmètre d'actualité | R05_rubrique : rubrique `People` |
-| 9 | L'Opinion | « Cognac, whisky... Notre sélection de spiritueux pour les fêtes » (rubrique `'O2 week-end`) | Guide d'achat / lifestyle | Proche du contenu commercial | R06_lifestyle : rubrique `O2 week-end` (à vérifier) |
-| 10 | Plusieurs titres d'un même groupe | « Justice. Procès de Nicolas Sarkozy : le début de la fin… » (×6 titres), « Datacenters… » (×5), « Heures creuses… » (×5, casse différente) | Doublon | Le même contenu compte six fois dans un thème | R10_doublon_exact, R11_doublon_approx |
+| 9 | L'Opinion | « Cognac, whisky... Notre sélection de spiritueux pour les fêtes » (rubrique `'O2 week-end`) | Guide d'achat / lifestyle | Proche du contenu commercial | R05_rubrique : rubrique `'O2 week-end` |
+| 10 | Plusieurs titres d'un même groupe | « Justice. Procès de Nicolas Sarkozy : le début de la fin… » (×6 titres), « Datacenters… » (×5), « Heures creuses… » (×5, casse différente) | Doublon | Le même contenu compte six fois dans un thème | R09_doublon_exact, R10_doublon_approx |
+
+*Les identifiants de ce tableau sont ceux de l'étape 1 mis à jour : les règles retenues et leurs décisions sont dans la section « Règles d'exclusion » et le « Journal des ajustements ».*
 
 À discuter en équipe :
 - **La Tribune « Premium »** (Air & Cosmos Premium, La Tribune Dimanche Premium) : contenu payant. On ne stocke que titre, extrait et lien, donc on peut le garder, mais ça mérite une décision écrite.
