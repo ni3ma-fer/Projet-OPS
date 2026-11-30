@@ -24,3 +24,4 @@ vectorizer:
   ngram_range: [1, 2]
   min_df: 1
   top_n_words: 5
+  stop_words_fichier: stopwords_fr.txt

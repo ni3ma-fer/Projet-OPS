@@ -23,10 +23,23 @@ CHEMIN_CONFIG_DEFAUT = Path("config/clustering.yaml")
 
 
 def charger_config(chemin: Path | str | None = None) -> dict[str, Any]:
-    """Charge la configuration YAML du clustering."""
+    """Charge la configuration YAML du clustering.
+
+    Si `vectorizer.stop_words_fichier` est renseigne, la liste de mots vides est lue dans ce
+    fichier (un mot par ligne, `#` pour un commentaire), relatif au dossier du YAML, puis
+    injectee dans `vectorizer.stop_words` : elle est ainsi tracee avec les parametres du run.
+    """
     cible = Path(chemin or os.getenv("CLUSTERING_CONFIG") or CHEMIN_CONFIG_DEFAUT)
     with cible.open("r", encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f)
+
+    nom_fichier = (cfg.get("vectorizer") or {}).get("stop_words_fichier")
+    if nom_fichier:
+        lignes = (cible.parent / nom_fichier).read_text(encoding="utf-8").splitlines()
+        cfg["vectorizer"]["stop_words"] = [
+            ligne.strip() for ligne in lignes if ligne.strip() and not ligne.startswith("#")
+        ]
+    return cfg
 
 
 def charger_articles_fenetre(
@@ -143,12 +156,18 @@ def executer_bertopic(
         cluster_selection_method=hdb_cfg["cluster_selection_method"],
         prediction_data=True,
     )
+    # Mots vides francais lus dans config/clustering.yaml (vectorizer.stop_words)
     vectorizer_model = CountVectorizer(
         ngram_range=tuple(vec_cfg["ngram_range"]),
         min_df=int(vec_cfg["min_df"]),
+        stop_words=vec_cfg.get("stop_words") or None,
     )
 
+    # language="french" : BERTopic a "english" par defaut, ce qui supprime tous les
+    # caracteres hors A-Za-z0-9 (accents et apostrophes) avant le calcul des mots-cles.
+    # Les embeddings sont deja fournis, ce parametre ne sert donc qu'a eviter ce nettoyage.
     topic_model = BERTopic(
+        language="french",
         umap_model=umap_model,
         hdbscan_model=hdbscan_model,
         vectorizer_model=vectorizer_model,
