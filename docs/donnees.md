@@ -82,7 +82,8 @@ Une ligne JSON par événement, sur la sortie standard (visible dans les journau
 
 ## 5. Données nettoyées (TD 4, PostgreSQL)
 
-Créées par la migration `src/gazette/migrations/002_qualite.sql`, alimentées à chaque passage par la
+Créées par la migration `src/gazette/migrations/002_qualite.sql` (la colonne `nb_reprises` par
+`003_reprises.sql`), alimentées à chaque passage par la
 tâche `nettoyer` du DAG `collecte_sources`. Règles et contrôles : `docs/qualite.md`.
 
 ### `articles_propres` : ce que l'édition a le droit d'utiliser
@@ -101,6 +102,7 @@ tâche `nettoyer` du DAG `collecte_sources`. Règles et contrôles : `docs/quali
 | `fichier_brut` | texte | Fichier JSON Lines d'origine (`dt=2026-11-30/le-monde.jsonl`). |
 | `passage_id` | entier | Passage de qualité qui l'a gardé (`passages_qualite.id`). |
 | `nettoye_le` | horodatage | Moment de l'insertion. |
+| `nb_reprises` | entier, ≥ 0 | Reprises du même titre par d'autres journaux, écartées par `R09` / `R10` (0 = jamais repris). Sert au poids d'un thème au TD 5. |
 
 ### `rejets` : ce qui a été écarté, et pourquoi
 

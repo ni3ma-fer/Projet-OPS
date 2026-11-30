@@ -152,7 +152,8 @@ def trier(
     `cles_existantes` : {cle_titre: source} des articles déjà propres (passages précédents),
     pour qu'une reprise arrivée plus tard soit aussi reconnue comme doublon.
     Les articles sont traités du plus ancien au plus récent : l'original est gardé,
-    les reprises sont rejetées. Chaque rejeté reçoit `regle` et `detail`.
+    les reprises sont rejetées. Chaque rejeté reçoit `regle` et `detail` ; une reprise (R09, R10)
+    reçoit aussi `original`, la clé de titre de l'article gardé (sinon `None`).
     """
     maintenant = maintenant or datetime.now(timezone.utc)
     vus: dict[str, str] = dict(cles_existantes or {})
@@ -162,15 +163,18 @@ def trier(
     for a in sorted(articles, key=lambda x: (x.get("publie_le") or "", x.get("id") or "")):
         motif = premiere_regle(a, maintenant)
         cle = a["cle_titre"]
+        original = None  # cle_titre de l'article gardé dont celui-ci est la reprise
         if not motif and cle in vus:
             motif = (R09, f"même titre que {vus[cle]}")
+            original = cle
         if not motif and len(mots(cle)) >= MOTS_MIN_JACCARD:
             m = mots(cle)
             proche = max(vus_mots, key=lambda v: jaccard(m, v[0]), default=None)
             if proche and (score := jaccard(m, proche[0])) >= SEUIL_JACCARD:
                 motif = (R10, f"Jaccard {score:.2f} avec un titre de {vus[proche[1]]}")
+                original = proche[1]
         if motif:
-            rejetes.append({**a, "regle": motif[0], "detail": motif[1]})
+            rejetes.append({**a, "regle": motif[0], "detail": motif[1], "original": original})
             continue
         gardes.append(a)
         vus[cle] = a["source"]

@@ -93,6 +93,22 @@ def test_r09_doublon_exact_contre_les_passages_precedents():
     assert not gardes and rejetes[0]["regle"] == R09
 
 
+def test_une_reprise_garde_la_cle_de_l_original():
+    a = article("Justice. Procès de Nicolas Sarkozy : le début de la fin")
+    _, rejetes = trier([a], {a["cle_titre"]: "L'Alsace"}, MAINTENANT)
+    assert rejetes[0]["original"] == a["cle_titre"]
+    jeu = article("Quiz. Aurez-vous un sans-faute à ce questionnaire de culture générale ?")
+    assert trier([jeu], maintenant=MAINTENANT)[1][0]["original"] is None  # pas un doublon
+
+
+def test_r10_garde_la_cle_de_l_article_proche():
+    original = article("Procès du financement libyen : Sarkozy joue gros ce lundi", lien="1")
+    reprise = article("Procès du financement libyen : Sarkozy joue gros ce lundi matin", lien="2")
+    gardes, rejetes = trier([original, reprise], maintenant=MAINTENANT)
+    assert len(gardes) == 1 and rejetes[0]["regle"] == R10
+    assert rejetes[0]["original"] == gardes[0]["cle_titre"]
+
+
 def test_r10_jaccard():
     abcd = frozenset(["a", "b", "c", "d"])
     assert jaccard(abcd, abcd) == 1

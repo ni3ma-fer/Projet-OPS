@@ -12,7 +12,7 @@ from gazette.controles import (
     signature,
 )
 from gazette.migrations import DOSSIER, lister
-from gazette.qualite import ecrire_rapport, lire_brut, rendre_rapport
+from gazette.qualite import compter_reprises, ecrire_rapport, lire_brut, rendre_rapport
 
 MAINTENANT = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
 STATS = {
@@ -85,6 +85,65 @@ def test_alerte_anti_spam():
     assert doit_alerter(sig, il_y_a_7h, MAINTENANT)
     assert doit_alerter("autre", il_y_a_1h, MAINTENANT)  # un nouveau fait faux part tout de suite
     assert "aucun_titre_vide" in message_alerte(echecs, 42)
+
+
+class FauxCurseur:
+    def __init__(self):
+        self.appels = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def executemany(self, sql, lignes):
+        self.appels.append((sql, list(lignes)))
+
+
+class FausseConnexion:
+    def __init__(self):
+        self.curseur = FauxCurseur()
+
+    def cursor(self):
+        return self.curseur
+
+
+def test_compter_reprises_regroupe_par_article_original():
+    rejetes = [
+        {"regle": "R09_doublon_exact", "original": "justice proces sarkozy"},
+        {"regle": "R09_doublon_exact", "original": "justice proces sarkozy"},
+        {"regle": "R10_doublon_approx", "original": "chili sportifs arretes"},
+        {"regle": "R03_jeux", "original": None},
+    ]
+    conn = FausseConnexion()
+    assert compter_reprises(conn, rejetes, MAINTENANT) == 3
+    sql, lignes = conn.curseur.appels[0]
+    assert "nb_reprises = nb_reprises + %s" in sql
+    limite = MAINTENANT - timedelta(hours=48)
+    assert sorted(lignes) == [
+        (1, "chili sportifs arretes", limite), (2, "justice proces sarkozy", limite),
+    ]
+
+
+def test_compter_reprises_sans_doublon_ne_touche_pas_la_base():
+    conn = FausseConnexion()
+    assert compter_reprises(conn, [{"regle": "R03_jeux", "original": None}], MAINTENANT) == 0
+    assert conn.curseur.appels == []
+
+
+def test_rapport_montre_les_articles_les_plus_repris():
+    stats = {**STATS, "repris": [{"source": "L'Alsace", "titre": "Procès | Sarkozy", "nb_reprises": 5}]}
+    texte = rendre_rapport(stats, [])
+    assert "## Les articles les plus repris par d'autres titres" in texte
+    assert "| L'Alsace | Procès / Sarkozy | 5 |" in texte
+    assert "plus repris" not in rendre_rapport(STATS, [])  # absent sans reprise
+
+
+def test_migration_003_ajoute_nb_reprises():
+    assert [v for v, _ in lister()][2] == "003_reprises"
+    sql = (DOSSIER / "003_reprises.sql").read_text(encoding="utf-8")
+    assert "ADD COLUMN nb_reprises" in sql and "DEFAULT 0" in sql
 
 
 def test_migration_002_cree_les_tables_du_td():

@@ -170,3 +170,19 @@ du tableau « par source ».
 
 - Lire le rapport trois matins de suite et ajuster au moins une règle (journal ci-dessus).
 - Trancher en équipe : La Tribune « Premium », `R05` sur Insolite, garder ou non les `VIDÉO`.
+
+## Pistes d'amélioration
+
+Idées relevées en comparant avec la branche `feat/td4-qualite` :
+
+- **Règle de fenêtre de 24 h** : le collecteur écarte déjà les articles de plus de 24 h à la collecte,
+  et la fenêtre de 24 h de l'édition sera appliquée au moment de la publier. Le TD 4 ne la demande pas
+  comme règle de nettoyage.
+- **`nb_reprises`** : *retenu et codé* (migration `003_reprises.sql`). Chaque reprise écartée par
+  `R09` ou `R10` incrémente `articles_propres.nb_reprises` de l'article gardé ; le rapport liste les
+  cinq articles les plus repris. Sert au poids d'un thème au TD 5.
+- **URL canonique** (non retenue) : retirer les paramètres de suivi avant de calculer l'identifiant.
+  Elle changerait aussi `id = sha256(slug + lien)`, calculé par le collecteur, donc la traçabilité. Mesure du
+  30/11 : 43 liens sur 787 portent des paramètres (`utm_*`, `at_medium`, `at_campaign`), tous chez
+  20 Minutes (22) et Ouest-France (21), et aucun article n'est écrit deux fois à cause d'eux. À
+  ajouter seulement si un faux doublon apparaît dans les rapports.

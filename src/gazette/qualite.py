@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -79,6 +80,24 @@ def enregistrer(conn, passage_id: int, gardes: list[dict], rejetes: list[dict]) 
         )
 
 
+def compter_reprises(conn, rejetes: list[dict], maintenant: datetime) -> int:
+    """Ajoute à `nb_reprises` de l'article gardé chaque doublon (R09, R10) qui en est la reprise.
+
+    Même fenêtre de 48 h que `cles_recentes` : on ne compte que sur un article qui pouvait
+    être reconnu comme original. Renvoie le nombre de reprises comptées.
+    """
+    reprises = Counter(a["original"] for a in rejetes if a.get("original"))
+    if reprises:
+        limite = maintenant - FENETRE_DOUBLONS
+        with conn.cursor() as cur:
+            cur.executemany(
+                "UPDATE articles_propres SET nb_reprises = nb_reprises + %s"
+                " WHERE cle_titre = %s AND publie_le >= %s",
+                [(n, cle, limite) for cle, n in reprises.items()],
+            )
+    return sum(reprises.values())
+
+
 def purger_retention(conn, maintenant: datetime) -> dict:
     """Rétention écrite dans docs/donnees.md : 90 jours de propres, 30 jours de rejets."""
     propres = conn.execute(
@@ -129,10 +148,19 @@ def stats_jour(conn, jour: date) -> dict:
             (debut, fin),
         ).fetchall()
     ]
+    repris = [
+        {"source": s, "titre": t, "nb_reprises": n}
+        for s, t, n in conn.execute(
+            "SELECT source, titre, nb_reprises FROM articles_propres"
+            " WHERE nb_reprises > 0 AND nettoye_le >= %s AND nettoye_le < %s"
+            " ORDER BY nb_reprises DESC, titre LIMIT 5",
+            (debut, fin),
+        ).fetchall()
+    ]
     return {
         "jour": jour.isoformat(), "passages": nb_passages, "entres": entres,
         "gardes": gardes, "rejetes": rejetes, "par_regle": par_regle,
-        "par_source": par_source, "top5": top5,
+        "par_source": par_source, "top5": top5, "repris": repris,
     }
 
 
@@ -190,6 +218,13 @@ def rendre_rapport(stats: dict, controles: list[dict] | None = None) -> str:
             )
     else:
         lignes.append("Aucun rejet.")
+    if stats.get("repris"):
+        lignes += ["", "## Les articles les plus repris par d'autres titres", "",
+                   "| Source | Titre | Reprises écartées |", "|---|---|---:|"]
+        for a in stats["repris"]:
+            lignes.append(
+                f"| {a['source']} | {a['titre'][:80].replace('|', '/')} | {a['nb_reprises']} |"
+            )
     if controles is not None:
         lignes += ["", "## Contrôles du dernier passage", "", "| Fait | État | Valeur | Seuil | Détail |",
                    "|---|---|---:|---:|---|"]
@@ -225,6 +260,7 @@ def passer(conn, racine: Path, maintenant: datetime | None = None) -> dict:
             (maintenant, len(nouveaux), len(gardes), len(rejetes)),
         ).fetchone()[0]
         enregistrer(conn, passage_id, gardes, rejetes)
+        reprises = compter_reprises(conn, rejetes, maintenant)
         purges = purger_retention(conn, maintenant)
         par_regle: dict[str, int] = {}
         for a in rejetes:
@@ -232,7 +268,8 @@ def passer(conn, racine: Path, maintenant: datetime | None = None) -> dict:
         bilan = {
             "evenement": "passage_qualite", "passage_id": passage_id,
             "lus_brut": len(brut), "entres": len(nouveaux), "gardes": len(gardes),
-            "rejetes": len(rejetes), "par_regle": par_regle, "purges": purges,
+            "rejetes": len(rejetes), "par_regle": par_regle, "reprises": reprises,
+            "purges": purges,
         }
         conn.execute(
             "UPDATE passages_qualite SET fin = now(), bilan = %s WHERE id = %s",
