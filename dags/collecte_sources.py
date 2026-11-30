@@ -1,7 +1,11 @@
-"""DAG toutes les 30 min : une tache de collecte par source (dynamic task mapping).
+"""DAG toutes les 30 min : une tache de collecte par source (dynamic task mapping),
+puis le nettoyage et les controles de qualite (TD 4).
 
 L'etat de chaque source (statut, echecs, ETag...) vit dans la table `sources`.
 Chaque tache ecrit une ligne de journal JSON ; `finaliser` ecrit le resume du passage.
+`nettoyer` alimente articles_propres / rejets ; `controler` verifie les faits sur les
+donnees, ecrit le rapport du jour et les metriques, et alerte (la tache echoue) si un fait
+est faux.
 """
 
 from __future__ import annotations
@@ -11,9 +15,11 @@ from datetime import datetime, timezone
 from airflow.sdk import DAG, task
 
 from gazette.catalogue import charger_sources, enregistrer_passage, synchroniser
+from gazette.controles import controler as controler_qualite
 from gazette.db import connexion
 from gazette.journal import journaliser, ligne_source, resume_passage
 from gazette.migrations import appliquer
+from gazette.qualite import passer
 from gazette.sources import collecter_source, lire_sources
 from gazette.stockage import (
     dossier_etat,
@@ -58,4 +64,24 @@ with DAG(
         purges = purger_anciens(racine_brut(), datetime.now(timezone.utc))
         journaliser({**resume_passage(bilans), "dossiers_purges": purges})
 
-    finaliser(collecter.expand(source=lister_sources()))
+    @task
+    def nettoyer() -> int:
+        """Brut -> normalisation -> regles -> articles_propres / rejets. Renvoie le passage."""
+        with connexion(autocommit=True) as conn:
+            bilan = passer(conn, racine_brut())
+        journaliser(bilan)
+        return bilan["passage_id"]
+
+    @task
+    def controler(passage_id: int) -> None:
+        """Faits sur les donnees, rapport du jour, metriques ; echoue (rouge) si un fait est faux."""
+        with connexion(autocommit=True) as conn:
+            resultat = controler_qualite(conn, passage_id)
+        if not resultat["ok"]:
+            raise ValueError(
+                f"controles en echec : {resultat['echecs']} (alerte : {resultat['alerte']})"
+            )
+
+    passage = nettoyer()
+    finaliser(collecter.expand(source=lister_sources())) >> passage
+    controler(passage)

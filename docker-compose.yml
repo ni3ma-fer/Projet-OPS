@@ -38,6 +38,11 @@ services:
       SOURCES_CSV: /opt/airflow/sources.csv
       RAW_DATA_DIR: /opt/airflow/data/raw
       STATE_DIR: /opt/airflow/data/etat
+      # Qualite (TD 4) : rapport du jour, metriques pour le TD 8, alerte vers le canal de l'equipe
+      RAPPORTS_DIR: /opt/airflow/data/rapports
+      METRIQUES_DIR: /opt/airflow/data/metriques
+      ALERTE_WEBHOOK_URL: ${ALERTE_WEBHOOK_URL:-}
+      QUALITE_SEUIL_REJET: ${QUALITE_SEUIL_REJET:-0.8}
     volumes:
       - ./dags:/opt/airflow/dags
       - ./sources.csv:/opt/airflow/sources.csv:ro
