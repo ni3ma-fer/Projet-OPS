@@ -1,11 +1,11 @@
 """DAG toutes les 30 min : une tache de collecte par source (dynamic task mapping),
-puis le nettoyage et les controles de qualite (TD 4).
+puis le nettoyage, les controles de qualite (TD 4) et le clustering thematique (TD 5).
 
 L'etat de chaque source (statut, echecs, ETag...) vit dans la table `sources`.
 Chaque tache ecrit une ligne de journal JSON ; `finaliser` ecrit le resume du passage.
 `nettoyer` alimente articles_propres / rejets ; `controler` verifie les faits sur les
 donnees, ecrit le rapport du jour et les metriques, et alerte (la tache echoue) si un fait
-est faux.
+est faux ; `regrouper_themes` vectorise et regroupe les articles propres par themes.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from airflow.sdk import DAG, task
 
 from gazette.catalogue import charger_sources, enregistrer_passage, synchroniser
+from gazette.clustering import regrouper_et_tracer
 from gazette.controles import controler as controler_qualite
 from gazette.db import connexion
 from gazette.journal import journaliser, ligne_source, resume_passage
@@ -82,6 +83,14 @@ with DAG(
                 f"controles en echec : {resultat['echecs']} (alerte : {resultat['alerte']})"
             )
 
+    @task
+    def regrouper_themes() -> dict:
+        """Vectorise (avec cache) et regroupe par themes les articles propres des 24h (TD 5)."""
+        with connexion() as conn:
+            bilan = regrouper_et_tracer(conn)
+        journaliser({"evenement": "clustering", **{k: v for k, v in bilan.items() if k != "themes"}})
+        return {"run_id": bilan["run_id"], "nb_themes": bilan["nb_themes"]}
+
     passage = nettoyer()
     finaliser(collecter.expand(source=lister_sources())) >> passage
-    controler(passage)
+    controler(passage) >> regrouper_themes()

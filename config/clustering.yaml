@@ -1,0 +1,26 @@
+# Configuration du regroupement thématique (TD 5)
+fenetre_heures: 24
+
+embeddings:
+  modele: "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+  batch_size: 32
+
+algorithme: "bertopic"
+
+umap:
+  n_neighbors: 10
+  n_components: 5
+  min_dist: 0.0
+  metric: "cosine"
+  random_state: 42
+
+hdbscan:
+  min_cluster_size: 4
+  min_samples: 2
+  metric: "euclidean"
+  cluster_selection_method: "eom"
+
+vectorizer:
+  ngram_range: [1, 2]
+  min_df: 1
+  top_n_words: 5

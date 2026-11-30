@@ -1,0 +1,307 @@
+"""Regroupement thematique (BERTopic) et tracabilite des runs MLOps (TD 5)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import statistics
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import yaml
+from psycopg import Connection
+from psycopg.types.json import Json
+
+from gazette.embeddings import EncodeurFn, obtenir_embeddings, texte_article
+
+if TYPE_CHECKING:
+    import numpy as np
+
+CHEMIN_CONFIG_DEFAUT = Path("config/clustering.yaml")
+
+
+def charger_config(chemin: Path | str | None = None) -> dict[str, Any]:
+    """Charge la configuration YAML du clustering."""
+    cible = Path(chemin or os.getenv("CLUSTERING_CONFIG") or CHEMIN_CONFIG_DEFAUT)
+    with cible.open("r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def charger_articles_fenetre(
+    conn: Connection,
+    maintenant: datetime,
+    fenetre_heures: int = 24,
+) -> tuple[list[dict[str, Any]], datetime, datetime]:
+    """Recupere les articles propres publies dans la fenetre [maintenant - 24h, maintenant]."""
+    debut = maintenant - timedelta(hours=fenetre_heures)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, source, titre, extrait, publie_le
+            FROM articles_propres
+            WHERE publie_le >= %s AND publie_le <= %s
+            ORDER BY publie_le ASC, id ASC
+            """,
+            (debut, maintenant),
+        )
+        articles = [
+            {
+                "id": row[0],
+                "source": row[1],
+                "titre": row[2],
+                "extrait": row[3],
+                "publie_le": row[4],
+            }
+            for row in cur.fetchall()
+        ]
+    return articles, debut, maintenant
+
+
+def calculer_hash_entree(articles: list[dict[str, Any]]) -> str:
+    """Empreinte SHA-256 deterministe du jeu d'articles en entree."""
+    cles = sorted(f"{a['id']}:{a['titre']}" for a in articles)
+    return hashlib.sha256("\n".join(cles).encode("utf-8")).hexdigest()[:16]
+
+
+def calculer_metriques(
+    vecteurs: Any,
+    labels: list[int],
+) -> dict[str, Any]:
+    """Calcule nb_themes, taille_mediane, part_bruit et score silhouette."""
+    n = len(labels)
+    if n == 0:
+        return {
+            "nb_themes": 0,
+            "taille_mediane": None,
+            "part_bruit": None,
+            "silhouette": None,
+        }
+
+    bruit = sum(1 for lbl in labels if lbl == -1)
+    part_bruit = round(bruit / n, 4)
+
+    comptes: dict[int, int] = {}
+    for lbl in labels:
+        if lbl != -1:
+            comptes[lbl] = comptes.get(lbl, 0) + 1
+
+    nb_themes = len(comptes)
+    taille_mediane = float(statistics.median(comptes.values())) if comptes else 0.0
+
+    silhouette: float | None = None
+    indices_valides = [i for i, lbl in enumerate(labels) if lbl != -1]
+    labels_valides = [labels[i] for i in indices_valides]
+    if len(set(labels_valides)) >= 2 and len(indices_valides) > len(set(labels_valides)):
+        import numpy as np
+        from sklearn.metrics import silhouette_score
+
+        matrice = np.asarray(vecteurs)[indices_valides]
+        score = silhouette_score(matrice, labels_valides, metric="cosine")
+        silhouette = round(float(score), 4)
+
+    return {
+        "nb_themes": nb_themes,
+        "taille_mediane": taille_mediane,
+        "part_bruit": part_bruit,
+        "silhouette": silhouette,
+    }
+
+
+def executer_bertopic(
+    textes: list[str],
+    vecteurs: np.ndarray,
+    config: dict[str, Any],
+) -> tuple[list[int], list[float], dict[int, list[str]]]:
+    """Execute UMAP + HDBSCAN + c-TF-IDF via BERTopic sur vecteurs pre-calcules."""
+    from bertopic import BERTopic
+    from hdbscan import HDBSCAN
+    from sklearn.feature_extraction.text import CountVectorizer
+    from umap import UMAP
+
+    umap_cfg = config["umap"]
+    hdb_cfg = config["hdbscan"]
+    vec_cfg = config["vectorizer"]
+
+    n_docs = len(textes)
+    # Garde-fou si petit volume : n_neighbors doit rester < n_docs
+    n_neighbors = min(int(umap_cfg["n_neighbors"]), max(2, n_docs - 1))
+    n_components = min(int(umap_cfg["n_components"]), max(2, n_docs - 2))
+
+    umap_model = UMAP(
+        n_neighbors=n_neighbors,
+        n_components=n_components,
+        min_dist=float(umap_cfg["min_dist"]),
+        metric=umap_cfg["metric"],
+        random_state=int(umap_cfg["random_state"]),
+    )
+    hdbscan_model = HDBSCAN(
+        min_cluster_size=int(hdb_cfg["min_cluster_size"]),
+        min_samples=int(hdb_cfg["min_samples"]),
+        metric=hdb_cfg["metric"],
+        cluster_selection_method=hdb_cfg["cluster_selection_method"],
+        prediction_data=True,
+    )
+    vectorizer_model = CountVectorizer(
+        ngram_range=tuple(vec_cfg["ngram_range"]),
+        min_df=int(vec_cfg["min_df"]),
+    )
+
+    topic_model = BERTopic(
+        umap_model=umap_model,
+        hdbscan_model=hdbscan_model,
+        vectorizer_model=vectorizer_model,
+        top_n_words=int(vec_cfg["top_n_words"]),
+        calculate_probabilities=False,
+        verbose=False,
+    )
+
+    topics, probs = topic_model.fit_transform(textes, embeddings=vecteurs)
+    labels = [int(t) for t in topics]
+    probas_brutes = probs if probs is not None else [1.0] * n_docs
+    probas = [float(p) if p is not None else 1.0 for p in probas_brutes]
+
+    mots_par_topic: dict[int, list[str]] = {}
+    for topic_id in set(labels):
+        if topic_id == -1:
+            continue
+        mots = topic_model.get_topic(topic_id) or []
+        mots_par_topic[topic_id] = [mot for mot, _score in mots[: int(vec_cfg["top_n_words"])]]
+
+    return labels, probas, mots_par_topic
+
+
+def regrouper_et_tracer(
+    conn: Connection,
+    config: dict[str, Any] | None = None,
+    maintenant: datetime | None = None,
+    encodeur: EncodeurFn | None = None,
+    clusterer_fn: Any = None,
+) -> dict[str, Any]:
+    """Pipeline complet TD 5 : fenetre 24h -> embeddings -> clustering -> persistance + run."""
+    import numpy as np
+
+    cfg = config or charger_config()
+    now = maintenant or datetime.now(timezone.utc)
+    run_id = f"cluster_{now.strftime('%Y%m%dT%H%M%SZ')}"
+
+    articles, debut, fin = charger_articles_fenetre(
+        conn, now, fenetre_heures=int(cfg.get("fenetre_heures", 24))
+    )
+    hash_entree = calculer_hash_entree(articles)
+    modele_embed = cfg["embeddings"]["modele"]
+    batch_size = int(cfg["embeddings"].get("batch_size", 32))
+
+    vecs_dict, stats_embed = obtenir_embeddings(
+        conn, articles, modele=modele_embed, encodeur=encodeur, batch_size=batch_size
+    )
+
+    if len(articles) < 5:
+        labels = [-1] * len(articles)
+        probas = [0.0] * len(articles)
+        mots_par_topic: dict[int, list[str]] = {}
+        matrice = np.zeros((len(articles), 1))
+    else:
+        textes = [texte_article(a) for a in articles]
+        matrice = np.array([vecs_dict[a["id"]] for a in articles], dtype=np.float32)
+        fn = clusterer_fn or executer_bertopic
+        labels, probas, mots_par_topic = fn(textes, matrice, cfg)
+
+    metriques = calculer_metriques(matrice, labels)
+
+    # Construction des themes nommes (hors bruit -1)
+    articles_par_topic: dict[int, list[tuple[dict[str, Any], float]]] = {}
+    for art, lbl, prob in zip(articles, labels, probas, strict=True):
+        if lbl != -1:
+            articles_par_topic.setdefault(lbl, []).append((art, prob))
+
+    themes_artefacts = []
+    for topic_num in sorted(articles_par_topic.keys()):
+        mots = mots_par_topic.get(topic_num) or [f"theme_{topic_num}"]
+        nom = " / ".join(mots[:3])
+        taille = len(articles_par_topic[topic_num])
+        themes_artefacts.append(
+            {
+                "topic_num": topic_num,
+                "nom": nom,
+                "mots_cles": mots,
+                "taille": taille,
+            }
+        )
+
+    artefacts = {
+        "embeddings": stats_embed,
+        "themes": themes_artefacts,
+    }
+
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO runs_clustering (
+                run_id, execute_le, fenetre_debut, fenetre_fin, nb_articles, hash_entree,
+                modele_embed, version_embed, algorithme, parametres,
+                nb_themes, taille_mediane, part_bruit, silhouette, artefacts
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                run_id,
+                now,
+                debut,
+                fin,
+                len(articles),
+                hash_entree,
+                modele_embed,
+                stats_embed["version_embed"],
+                cfg.get("algorithme", "bertopic"),
+                Json(cfg),
+                metriques["nb_themes"],
+                metriques["taille_mediane"],
+                metriques["part_bruit"],
+                metriques["silhouette"],
+                Json(artefacts),
+            ),
+        )
+
+        for th in themes_artefacts:
+            cur.execute(
+                """
+                INSERT INTO themes (run_id, topic_num, nom, mots_cles, taille)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (run_id, th["topic_num"], th["nom"], th["mots_cles"], th["taille"]),
+            )
+            theme_id = cur.fetchone()[0]
+            for art, prob in articles_par_topic[th["topic_num"]]:
+                cur.execute(
+                    """
+                    INSERT INTO articles_themes (article_id, theme_id, run_id, probabilite)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (art["id"], theme_id, run_id, prob),
+                )
+
+    return {
+        "run_id": run_id,
+        "nb_articles": len(articles),
+        "hash_entree": hash_entree,
+        "embeddings": stats_embed,
+        **metriques,
+        "themes": themes_artefacts,
+    }
+
+
+def main() -> None:
+    from gazette.db import connexion
+    from gazette.migrations import appliquer
+
+    with connexion() as conn:
+        appliquer(conn)
+        bilan = regrouper_et_tracer(conn)
+    print(json.dumps(bilan, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

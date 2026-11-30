@@ -2,10 +2,16 @@
 name = "gazette"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = ["feedparser>=6.0", "psycopg[binary]>=3.2"]
+dependencies = ["feedparser>=6.0", "psycopg[binary]>=3.2", "pyyaml>=6.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
+ml = [
+    "bertopic>=0.16",
+    "sentence-transformers>=3.0",
+    "scikit-learn>=1.5",
+    "numpy>=1.26",
+]
 
 [build-system]
 requires = ["setuptools>=68"]

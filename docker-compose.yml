@@ -50,10 +50,15 @@ services:
       ALERTE_WEBHOOK_URL: ${ALERTE_WEBHOOK_URL:-}
       QUALITE_SEUIL_REJET: ${QUALITE_SEUIL_REJET:-0.8}
       QUALITE_SEUIL_REGLE: ${QUALITE_SEUIL_REGLE:-0.3}
+      # Clustering (TD 5)
+      CLUSTERING_CONFIG: /opt/airflow/config/clustering.yaml
+      HF_HOME: /opt/airflow/hf_cache
     volumes:
       - ./dags:/opt/airflow/dags
       - ./sources.csv:/opt/airflow/sources.csv:ro
+      - ./config:/opt/airflow/config:ro
       - ./data:/opt/airflow/data
+      - hf_cache:/opt/airflow/hf_cache
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,9 +71,13 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-gazette}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       RAW_DATA_DIR: /app/data/raw
       OUTPUT_DIR: /app/data/editions
+      CLUSTERING_CONFIG: /app/config/clustering.yaml
+      HF_HOME: /app/hf_cache
     volumes:
       - ./sources.csv:/app/sources.csv:ro
+      - ./config:/app/config:ro
       - ./data:/app/data
+      - hf_cache:/app/hf_cache
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,5 +114,6 @@ services:
 
 volumes:
   postgres_data:
+  hf_cache:
   prometheus_data:
   grafana_data:
