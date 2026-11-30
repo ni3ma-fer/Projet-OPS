@@ -11,6 +11,7 @@ from gazette.normalisation import (
     normaliser_article,
     normaliser_espaces,
     reparer_encodage,
+    reparer_encodage_inverse,
     retirer_html,
 )
 
@@ -80,3 +81,13 @@ def test_normaliser_article_ne_modifie_pas_l_entree():
     assert propre["rubrique"] is None
     assert propre["publie_le"] == "2026-11-30T09:00:00+00:00"
     assert propre["cle_titre"] == "titre"
+
+
+def test_reparer_encodage_inverse():
+    assert reparer_encodage_inverse("C'est la libert頻") == "C'est la liberté »"
+    assert reparer_encodage_inverse("déjà propre") == "déjà propre"
+    assert nettoyer_texte("« C'est la libert頻") == "« C'est la liberté »"
+
+
+def test_encodage_casse_voit_un_caractere_asiatique_isole():
+    assert encodage_casse("Un titre avec 頻 au milieu")

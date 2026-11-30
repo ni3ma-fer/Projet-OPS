@@ -40,9 +40,14 @@ JEUX = re.compile(
     re.IGNORECASE,
 )
 # R04 : formats non textuels (le titre annonce un son ou une galerie)
-FORMAT = re.compile(r"^(podcast|photos|diaporama|en images)\s*[.:\-–]", re.IGNORECASE)
+# Ajusté le 30/11 : seuls les podcasts. « Photos. », « En images » et « Diaporama » portent de vrais
+# sujets (« Photos. Le barrage du Châtelot déborde ») : 7 articles sur 9 étaient de vraies infos.
+FORMAT = re.compile(r"^(podcast)\s*[.:\-–]", re.IGNORECASE)
 # R05 : rubriques hors périmètre d'une gazette d'actualité (comparaison sans casse)
-RUBRIQUES_EXCLUES = {"people", "insolite", "horoscope", "jeux", "'o2 week-end", "actu télé"}
+# Ajusté le 30/11 : « Insolite » retirée des rubriques. EBRA et Midi Libre y classent de vrais faits
+# divers (« Son corps momifié découvert… », « Serpent perdu à Pontarlier »). Le buzz porte, lui, le
+# surtitre « Insolite. » (« Insolite. La tarte de la dépression… ») : c'est le surtitre qui décide.
+RUBRIQUES_EXCLUES = {"people", "horoscope", "jeux", "'o2 week-end", "actu télé"}
 SURTITRES_EXCLUS = re.compile(r"^(insolite|people)\s*[.:]", re.IGNORECASE)
 # R06 : variable de gabarit du CMS restée dans le titre (vu le 30/11 : Le Républicain Lorrain,
 # « Vidéo. $content.TitleNoTags »). Syntaxe compatible avec les regex PostgreSQL (contrôle).
@@ -126,8 +131,8 @@ REGLES: list[Regle] = [
     Regle("R01_publi", "publi-reportages, contenus partenaires, bons plans", r01_publi),
     Regle("R02_horoscope_tv", "horoscope, programmes et actu télé", r02_horoscope_tv),
     Regle("R03_jeux", "quiz, jeux, concours", r03_jeux),
-    Regle("R04_format", "podcasts, galeries photos", r04_format),
-    Regle("R05_rubrique", "rubriques People, Insolite…", r05_rubrique),
+    Regle("R04_format", "podcasts", r04_format),
+    Regle("R05_rubrique", "rubriques People, lifestyle, actu télé ; surtitre Insolite.", r05_rubrique),
 ]
 R09 = "R09_doublon_exact"
 R10 = "R10_doublon_approx"

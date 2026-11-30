@@ -63,13 +63,18 @@ def test_r03_jeux_regarde_le_prefixe_pas_le_mot_seul():
 
 
 def test_r04_format():
-    assert regle(article("Photos. Le barrage déborde")) == "R04_format"
+    assert regle(article("PODCAST - Nos premières impressions sur GTA VI")) == "R04_format"
+    # ajusté le 30/11 : les reportages photo portent de vrais sujets
+    assert regle(article("Photos. Le barrage du Châtelot déborde")) is None
+    assert regle(article("En images. Jour de baptême pour 183 Gadzarts")) is None
     assert regle(article("VIDÉO. Le XV de France s'impose")) is None  # décision : on garde
 
 
 def test_r05_rubrique():
     assert regle(article("Un concert", rubrique="People")) == "R05_rubrique"
     assert regle(article("Insolite. Une poutine dans l'espace")) == "R05_rubrique"
+    # ajusté le 30/11 : la rubrique Insolite seule ne suffit plus, c'est le surtitre qui décide
+    assert regle(article("Son corps momifié découvert deux ans après", rubrique="Insolite")) is None
     assert regle(article("Heures creuses : ce qui change", rubrique="Magazine Lifestyle")) is None
 
 

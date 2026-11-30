@@ -56,9 +56,33 @@ def reparer_encodage(texte: str) -> str:
     return _MOJIBAKE.sub(_reparer_sequence, texte)
 
 
+# Erreur inverse : du Latin-1 lu comme de l'UTF-8. Trois octets « é », espace insécable, « » »
+# (E9 A0 BB) forment un caractère chinois valide : « libert頻 » pour « liberté » ». Vu le 30/11 dans
+# 7 titres EBRA.
+_INVERSE = re.compile("[㐀-鿿가-힯]")
+
+
+def _reparer_inverse(m: re.Match) -> str:
+    caractere = m.group(0)
+    try:
+        latin = caractere.encode("utf-8").decode("cp1252")
+    except UnicodeDecodeError:
+        latin = caractere.encode("utf-8").decode("latin-1")
+    # on ne remplace que si le résultat est du texte latin imprimable (accents, ponctuation)
+    if all(c.isprintable() or c == " " for c in latin) and all(ord(c) < 0x2100 for c in latin):
+        return latin
+    return caractere
+
+
+def reparer_encodage_inverse(texte: str) -> str:
+    """Répare un texte Latin-1 décodé à tort en UTF-8 (« libert頻 » -> « liberté » »)."""
+    return _INVERSE.sub(_reparer_inverse, texte)
+
+
 def encodage_casse(texte: str) -> bool:
-    """Vrai s'il reste des traces d'encodage cassé (mojibake ou caractère de remplacement)."""
-    return "�" in texte or any(
+    """Vrai s'il reste des traces d'encodage cassé (mojibake, caractère de remplacement, ou
+    caractère asiatique isolé dans un titre français)."""
+    return "�" in texte or bool(_INVERSE.search(texte)) or any(
         _reparer_sequence(m) != m.group(0) for m in _MOJIBAKE.finditer(texte)
     )
 
@@ -93,7 +117,9 @@ def nettoyer_texte(texte: str | None) -> str:
     """Chaîne complète pour un titre ou un extrait : HTML, entités, encodage, espaces."""
     if not texte:
         return ""
-    return normaliser_espaces(reparer_encodage(decoder_entites(retirer_html(texte))))
+    return normaliser_espaces(
+        reparer_encodage_inverse(reparer_encodage(decoder_entites(retirer_html(texte))))
+    )
 
 
 def cle_titre(titre: str) -> str:

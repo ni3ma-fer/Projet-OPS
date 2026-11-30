@@ -83,6 +83,7 @@ Une fonction pure par transformation (`src/gazette/normalisation.py`), un test p
 | `retirer_html` | balises remplacées par un espace | `<p>Le <b>Sénat</b></p>` → `Le Sénat` |
 | `decoder_entites` | entités HTML décodées | `&laquo;&nbsp;oui&nbsp;&raquo;` → `« oui »` |
 | `reparer_encodage` | UTF-8 relu en CP1252 réparé, séquence par séquence (un texte sain n'est pas touché) | `Ã‰lections` → `Élections` |
+| `reparer_encodage_inverse` | erreur inverse : du Latin-1 lu comme de l'UTF-8 donne un caractère chinois, réparé s'il redonne du texte latin | `libert頻` → `liberté »` |
 | `normaliser_espaces` | espaces insécables (320 titres le 30/11), tabulations, retours → un espace | `Prix : 10` |
 | `borner` | extrait coupé à 300 caractères sur une fin de mot, terminé par `…` | |
 | `date_utc` | date ISO 8601 convertie en UTC ; sans fuseau = UTC ; illisible = `None` | `10:00+01:00` → `09:00+00:00` |
@@ -99,12 +100,12 @@ La numérotation envisagée à l'étape 1 (R10/R11 pour les doublons) devient R0
 |---|---|---|---|---|
 | 1 | `R06_titre_vide` | titre vide après nettoyage, ou gabarit du CMS jamais rempli (`$content.`, `{{`, `${`) | rien à afficher, rien à regrouper | Le Républicain Lorrain, « Vidéo. $content.TitleNoTags » |
 | 2 | `R07_date_future` | date > maintenant + 5 min, ou date absente / illisible | fausse la fraîcheur de l'édition | garde-fou (0 le 30/11) |
-| 3 | `R08_encodage` | encodage encore cassé après réparation (`Ã©`, `�`) | titre illisible dans l'édition | garde-fou (0 le 30/11) |
+| 3 | `R08_encodage` | encodage encore cassé après réparation (`Ã©`, `�`, caractère asiatique isolé) | titre illisible dans l'édition | garde-fou : les 7 titres `libert頻` du 30/11 sont réparés par la normalisation |
 | 4 | `R01_publi` | publi-reportage, contenu sponsorisé ou partenaire, bons plans, « notre sélection », code promo (titre, lien ou rubrique) | contenu commercial, pas de l'information | L'Opinion, « Cognac, whisky... Notre sélection de spiritueux » |
 | 5 | `R02_horoscope_tv` | horoscope, programme télé, `tvmag.`, `/programme-tv/` | hors actualité | Le Figaro, `tvmag.lefigaro.fr/programme-tv/actu-tele/…` |
 | 6 | `R03_jeux` | titre **commençant** par Quiz, Jeu-concours, Mots croisés, Sudoku… ou lien `/quiz/`, `/jeux-concours/` | un jeu n'est pas une info ; le mot seul ne suffit pas (« remporte le concours Maestro Chef » est gardé) | Le Progrès, « Quiz. Aurez-vous un sans-faute… » |
-| 7 | `R04_format` | titre commençant par PODCAST, Photos, Diaporama, En images | contenu non textuel : l'extrait ne dit rien du sujet. **VIDÉO est gardé** (l'article porte un vrai sujet) | L'Indépendant, « PODCAST - Nos premières impressions sur GTA VI » |
-| 8 | `R05_rubrique` | rubriques People, Insolite, Horoscope, Jeux, 'O2 week-end, Actu télé ; surtitre `Insolite.` / `People.` | hors périmètre d'une gazette d'actualité. **Magazine Lifestyle n'est pas exclue** : elle contient « Heures creuses, prix du gaz, hausse du Smic » | Midi Libre, « Axelle Red chute en plein concert » (People) |
+| 7 | `R04_format` | titre commençant par PODCAST | contenu audio : l'extrait ne dit rien du sujet. **Photos, En images, Diaporama et VIDÉO sont gardés** : ils portent de vrais sujets | L'Indépendant, « PODCAST - Nos premières impressions sur GTA VI » |
+| 8 | `R05_rubrique` | rubriques People, Horoscope, Jeux, 'O2 week-end, Actu télé ; surtitre `Insolite.` / `People.` | hors périmètre d'une gazette d'actualité. **La rubrique Insolite seule ne suffit pas** (elle contient de vrais faits divers) ; **Magazine Lifestyle n'est pas exclue** | Le Progrès, « Insolite. La tarte de la dépression… » ; Midi Libre, « Axelle Red chute en plein concert » (People) |
 | 9 | `R09_doublon_exact` | même `cle_titre` qu'un article déjà gardé (ce passage ou les 48 h précédentes) | une reprise ne doit pas compter six fois dans un thème | « Justice. Procès de Nicolas Sarkozy : le début de la fin » ×6 (EBRA) |
 | 10 | `R10_doublon_approx` | Jaccard sur les mots des clés ≥ 0,8 (titres d'au moins 4 mots) **et** extraits proches (Jaccard ≥ 0,6 ; sans extrait comparable, le titre seul décide) | dépêche reprise « à deux mots près » | HuffPost « Au Chili, 14 sportifs français arrêtés… » ≈ Libération (0,86) |
 
@@ -163,60 +164,6 @@ Le rapport donne :
 Une règle trop gourmande se voit à deux endroits : sa part dans « par règle », et une source en tête
 du tableau « par source ».
 
-## Évaluation des règles : poids et précision
-
-But : savoir, **avant de modifier une règle**, combien elle pèse et si elle a raison. Code :
-`src/gazette/evaluation.py`. Rapport : `data/rapports/regles-AAAA-MM-JJ.md`.
-
-```bash
-python -m gazette.evaluation echantillon   # ajoute des articles à juger dans evaluation/annotations.csv
-#   -> remplir la colonne `pollution` : oui / non (et un commentaire si besoin)
-python -m gazette.evaluation rapport       # poids + précision + diagnostic par règle
-```
-
-**Le poids** se mesure sans annotation, sur tout le brut disponible (48 h) :
-
-| Mesure | Ce qu'elle dit |
-|---|---|
-| `seule` | articles que la règle écarterait si elle était seule. C'est sa portée réelle, indépendante de l'ordre. |
-| `effective` | articles qu'elle écarte vraiment (première règle qui répond). C'est ce que compte le rapport de qualité. |
-| `exclusive` | articles qu'aucune autre règle de contenu n'écarte. C'est **ce qu'on perd si on la supprime**. |
-| part par source | une règle qui retire plus de 30 % d'une source (au moins 10 entrées) est signalée « pèse lourd ». |
-| chevauchements | deux règles sur le même article : l'ordre décide laquelle est comptée. |
-
-**La précision** demande un jugement humain sur un échantillon :
-
-- **Échantillon stratifié.** On tire jusqu'à 15 rejets par règle et 40 articles gardés, au hasard avec une graine fixe (donc reproductible), sans reprendre un article déjà jugé.
-- **On juge l'article, pas la décision.** La question est « est-ce de la pollution pour une gazette d'actualité ? ». Une règle modifiée est donc réévaluée sur les mêmes annotations, sans tout rejuger.
-- **Précision d'une règle** : la part des articles qu'elle écarte que l'humain juge « oui ». Elle est donnée avec un intervalle de Wilson à 95 % : sur 10 annotations parfaites, on ne peut pas affirmer mieux que 72 %.
-- **Fuite** : un article gardé jugé « oui » est une pollution qu'aucune règle n'attrape. C'est une piste pour une nouvelle règle. La **couverture** est la part des pollutions jugées qui sont bien écartées.
-
-**Diagnostic automatique** (seuils en tête de `evaluation.py`) :
-
-| Diagnostic | Ce qu'il signale |
-|---|---|
-| `TROP BLOQUANTE` | précision < 90 % sur au moins 10 annotations |
-| `pèse lourd sur …` | la règle retire plus de 30 % d'une source |
-| `précision inconnue` | moins de 10 annotations : il faut annoter avant de conclure |
-| `inactive` | ne se déclenche pas sur le corpus : garde-fou (R07, R08) ou règle morte |
-| `redondante` | ne se déclenche que sur des articles déjà écartés par une règle placée avant |
-
-**Modifier une règle, la bonne boucle :**
-1. Lancer le rapport et repérer la règle `TROP BLOQUANTE` ou qui `pèse lourd`.
-2. Lire ses faux positifs (section du rapport).
-3. Modifier la règle et ajouter un test sur un faux positif.
-4. Relancer le rapport : la précision et le poids se recalculent sur les mêmes annotations.
-5. Noter le changement et son effet mesuré dans le journal des ajustements.
-
-**Premier rapport (30/11, 785 articles, avant annotation)** :
-- `R09` pèse plus de 30 % sur cinq titres EBRA (DNA, L'Alsace, Le Progrès, Le Bien Public, L'Est Républicain). C'est attendu : le groupe partage ses articles.
-- `R10` est passé de 1 à 13 rejets. Il s'agit surtout de la même information couverte par plusieurs journaux : la condamnation de Rima Hassan apparaît dans Ouest-France, Le Monde, La Croix, L'Humanité, HuffPost et 7 titres EBRA.
-  - Ce sont des reprises de dépêche (R10 a raison) ou des articles distincts (R10 efface un signal utile au TD 5) ?
-  - **C'est l'annotation qui tranchera.**
-- `R06` attrape le gabarit `$content.TitleNoTags` dans 6 titres EBRA, et pas seulement un.
-
-`evaluation/annotations.csv` est versionné : c'est un travail d'équipe. Il ne contient que des titres et des liens, ce qu'on a le droit de garder. Il est séparé par des `;` et encodé en UTF-8 avec BOM, pour s'ouvrir dans Excel comme dans VS Code.
-
 ## Journal des ajustements
 
 À remplir après chaque lecture du rapport : date, règle, ce qui a changé, pourquoi, effet mesuré.
@@ -228,6 +175,9 @@ python -m gazette.evaluation rapport       # poids + précision + diagnostic par
 | 30/11 | `R06_titre_vide` | écarte aussi un titre resté en gabarit du CMS (`$content.`, `{{`, `${`) ; le contrôle `aucun_titre_vide` le compte aussi | lu dans les données du passage de 11 h 38 : « Vidéo. $content.TitleNoTags » (Le Républicain Lorrain) était entré dans `articles_propres` | l'item est rejeté ; celui déjà stocké fait échouer le contrôle, ce qui déclenche la première vraie alerte |
 | 30/11 | `R10_doublon_approx` | compare aussi l'extrait : deux titres proches ne suffisent plus, l'extrait doit avoir un Jaccard ≥ 0,6 (`SEUIL_EXTRAIT`) | sur 13 rejets R10 examinés dans le brut du 30/11, 4 étaient des articles distincts (extraits différents) : précision de 9 sur 13, soit 69 %. La condamnation de Rima Hassan est écrite par plusieurs rédactions (Ouest-France, L'Humanité, La Croix, HuffPost) dont les titres se ressemblent mais pas les extraits | sur 33 paires de titres proches, l'extrait vaut ≤ 0,35 (rédactions distinctes) ou 1,0 (même article repris), rien entre les deux. R10 passe de 14 à 2 rejets sur le brut ; les 4 faux positifs annotés sont gardés ; les 5 reprises EBRA sont désormais écartées par R09 |
 | 30/11 | `R09_doublon_exact` | compare aussi l'extrait : même titre ne suffit plus, l'extrait doit avoir un Jaccard ≥ 0,6 avec un original gardé (sans extrait comparable, le titre seul décide) | mesure sur 112 rejets R09 : 110 sont de vrais doublons (extraits ≥ 0,9), 2 sont des articles distincts sous un même titre (« Rima Hassan condamnée… », La Dépêche du Midi et Le Figaro contre Le Monde, extraits à 0,12 et 0,23) | précision R09 de 98 % à 100 % sur le brut du jour ; R09 passe de 112 à 110 rejets |
+| 30/11 | `R04_format` | ne garde que PODCAST ; « Photos. », « En images », « Diaporama » ne sont plus écartés | sur les 9 rejets R04 du brut, 6 étaient de vraies infos en photos (« Photos. Haut-Doubs : le barrage du Châtelot déborde », « EN IMAGES – Rafael Pavarotti… au Musée des arts déco », baptême des Gadzarts de Cluny) | R04 passe de 9 à 3 rejets, tous des podcasts |
+| 30/11 | `R05_rubrique` | « Insolite » retirée des rubriques exclues ; le surtitre `Insolite.` reste exclu | la rubrique Insolite d'EBRA et de Midi Libre contient de vrais faits divers (« Son corps momifié découvert deux ans après sa mort », « Serpent perdu à Pontarlier », hameaux des Hautes-Alpes) ; le buzz porte le surtitre (« Insolite. La tarte de la dépression… », « Insolite. Une portion de poutine… ») | R05 passe de 28 à 22 rejets ; 6 faits divers récupérés, le buzz reste écarté |
+| 30/11 | normalisation + `R08_encodage` | nouvelle fonction `reparer_encodage_inverse` ; R08 voit aussi un caractère asiatique isolé | 7 titres gardés contenaient `頻` à la place de « é » » (Latin-1 lu comme UTF-8 : « C'est la libert頻 », « humanit頻 ») : ni la normalisation ni R08 ne le voyaient | les 7 titres sont réparés et gardés ; 0 titre gardé avec un caractère asiatique |
 
 ## À faire ensuite
 
