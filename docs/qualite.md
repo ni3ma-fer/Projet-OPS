@@ -97,7 +97,7 @@ La numérotation envisagée à l'étape 1 (R10/R11 pour les doublons) devient R0
 
 | Ordre | Règle | Ce qu'elle écarte | Pourquoi | Exemple (brut du 30/11) |
 |---|---|---|---|---|
-| 1 | `R06_titre_vide` | titre vide après nettoyage | rien à afficher, rien à regrouper | garde-fou (0 le 30/11) |
+| 1 | `R06_titre_vide` | titre vide après nettoyage, ou gabarit du CMS jamais rempli (`$content.`, `{{`, `${`) | rien à afficher, rien à regrouper | Le Républicain Lorrain, « Vidéo. $content.TitleNoTags » |
 | 2 | `R07_date_future` | date > maintenant + 5 min, ou date absente / illisible | fausse la fraîcheur de l'édition | garde-fou (0 le 30/11) |
 | 3 | `R08_encodage` | encodage encore cassé après réparation (`Ã©`, `�`) | titre illisible dans l'édition | garde-fou (0 le 30/11) |
 | 4 | `R01_publi` | publi-reportage, contenu sponsorisé ou partenaire, bons plans, « notre sélection », code promo (titre, lien ou rubrique) | contenu commercial, pas de l'information | L'Opinion, « Cognac, whisky... Notre sélection de spiritueux » |
@@ -135,9 +135,12 @@ Ce ne sont pas des tests : ils vérifient des **faits sur les vraies données**.
   Expectations ou Soda (dépendances lourdes) à l'image Airflow. À réévaluer si les contrôles se multiplient.
 - **Résultats :** table `controles` (historique par passage), métriques au format Prometheus dans
   `data/metriques/qualite.prom` (collectées au TD 8), ligne JSON `controles_qualite` dans les journaux.
-- **Alerte :** si un fait est faux, message vers le webhook Discord ou Slack (`ALERTE_WEBHOOK_URL`) et
-  tâche en rouge dans Airflow. Anti-spam : la même alerte au plus une fois toutes les 6 h ; un nouveau
-  fait faux part tout de suite.
+- **Alerte : par mail.** Si un fait est faux, un mail part à toute l'équipe et la tâche passe en rouge dans Airflow.
+  - Configuration dans `.env` : `ALERTE_SMTP_HOST`, `ALERTE_SMTP_PORT`, `ALERTE_SMTP_USER`, `ALERTE_SMTP_PASSWORD`, `ALERTE_MAIL_TO` (plusieurs adresses séparées par des virgules).
+  - Avec Gmail, utiliser un mot de passe d'application. Il reste dans `.env`, jamais dans git.
+  - Un webhook Discord ou Slack (`ALERTE_WEBHOOK_URL`) peut s'ajouter en second canal.
+  - Anti-spam : la même alerte part au plus une fois toutes les 6 h ; un nouveau fait faux part tout de suite.
+  - Pourquoi le mail : tout le monde le lit, sans outil de plus à installer.
 - **Déclencher l'alerte pour de vrai :** `QUALITE_SEUIL_REJET=0.01` dans `.env` puis
   `docker compose up -d airflow` (un vrai fait devient faux), ou
   `docker exec gazette-airflow python -m gazette.controles --test-alerte`.
@@ -165,6 +168,7 @@ du tableau « par source ».
 |---|---|---|---|---|
 | 30/11 | `R03_jeux` | le mot « concours » seul ne suffit plus, il faut un préfixe de titre | « remporte le concours Maestro Chef » est une information | 1 faux positif évité |
 | 30/11 | `R05_rubrique` | « Magazine Lifestyle » retirée des rubriques exclues | elle contient de l'actualité pratique | « Heures creuses, prix du gaz… » gardé |
+| 30/11 | `R06_titre_vide` | écarte aussi un titre resté en gabarit du CMS (`$content.`, `{{`, `${`) ; le contrôle `aucun_titre_vide` le compte aussi | lu dans les données du passage de 11 h 38 : « Vidéo. $content.TitleNoTags » (Le Républicain Lorrain) était entré dans `articles_propres` | l'item est rejeté ; celui déjà stocké fait échouer le contrôle, ce qui déclenche la première vraie alerte |
 
 ## À faire ensuite
 

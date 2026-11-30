@@ -121,3 +121,10 @@ def test_r10_jaccard():
 def test_identifiants_uniques_et_numerotes():
     assert len(IDS) == len(set(IDS)) == 10
     assert all(i[:1] == "R" and i[1:3].isdigit() for i in IDS)
+
+
+def test_r06_gabarit_non_rempli():
+    # vu le 30/11 dans le flux du Républicain Lorrain
+    assert regle(article("Vidéo. $content.TitleNoTags")) == "R06_titre_vide"
+    assert regle(article("{{ titre }}")) == "R06_titre_vide"
+    assert regle(article("Le prix du gaz baisse de 10 %")) is None  # un % seul n'est pas un gabarit

@@ -44,6 +44,9 @@ FORMAT = re.compile(r"^(podcast|photos|diaporama|en images)\s*[.:\-–]", re.IGN
 # R05 : rubriques hors périmètre d'une gazette d'actualité (comparaison sans casse)
 RUBRIQUES_EXCLUES = {"people", "insolite", "horoscope", "jeux", "'o2 week-end", "actu télé"}
 SURTITRES_EXCLUS = re.compile(r"^(insolite|people)\s*[.:]", re.IGNORECASE)
+# R06 : variable de gabarit du CMS restée dans le titre (vu le 30/11 : Le Républicain Lorrain,
+# « Vidéo. $content.TitleNoTags »). Syntaxe compatible avec les regex PostgreSQL (contrôle).
+GABARIT = re.compile(r"\$content\.|\$\{|\{\{|\}\}|%[A-Z_]{3,}%")
 # R07 : tolérance sur les horloges des éditeurs
 TOLERANCE_FUTUR = timedelta(minutes=5)
 # R10 : deux titres sont « les mêmes à deux mots près » au-delà de ce seuil
@@ -91,7 +94,10 @@ def r05_rubrique(a: dict, _: datetime) -> str | None:
 
 
 def r06_titre_vide(a: dict, _: datetime) -> str | None:
-    return "titre vide" if not a["titre"] else None
+    if not a["titre"]:
+        return "titre vide"
+    m = GABARIT.search(a["titre"])
+    return f"titre non rempli (gabarit « {m.group(0)} »)" if m else None
 
 
 def r07_date_future(a: dict, maintenant: datetime) -> str | None:
@@ -108,7 +114,7 @@ def r08_encodage(a: dict, _: datetime) -> str | None:
 
 # Ordre d'application : d'abord les champs inutilisables, puis le contenu.
 REGLES: list[Regle] = [
-    Regle("R06_titre_vide", "titre vide après nettoyage", r06_titre_vide),
+    Regle("R06_titre_vide", "titre vide ou gabarit non rempli", r06_titre_vide),
     Regle("R07_date_future", "date dans le futur ou absente", r07_date_future),
     Regle("R08_encodage", "encodage encore cassé", r08_encodage),
     Regle("R01_publi", "publi-reportages, contenus partenaires, bons plans", r01_publi),
