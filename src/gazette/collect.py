@@ -11,7 +11,9 @@ import html
 import json
 import re
 import unicodedata
+import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -47,6 +49,24 @@ def _date_utc(entry) -> str | None:
     return datetime.fromtimestamp(calendar.timegm(parsed), tz=timezone.utc).isoformat()
 
 
+def _rubrique(entry) -> str | None:
+    """Premiere categorie annoncee par le flux (ex. 'Politique'), sinon None."""
+    for tag in entry.get("tags") or []:
+        terme = (tag.get("term") or "").strip()
+        if terme:
+            return html.unescape(terme)
+    return None
+
+
+def _payload(entry) -> dict:
+    """Metadonnees brutes du flux. Ni texte, ni auteur : pas de donnee personnelle."""
+    return {
+        "guid": entry.get("id"),
+        "tags": [tag["term"] for tag in entry.get("tags") or [] if tag.get("term")],
+        "publie_brut": entry.get("published") or entry.get("updated"),
+    }
+
+
 def parse(contenu: bytes, source: str) -> list[dict]:
     """Transforme un flux RSS/Atom en liste d'items normalises."""
     flux = feedparser.parse(contenu)
@@ -60,9 +80,11 @@ def parse(contenu: bytes, source: str) -> list[dict]:
             {
                 "source": source,
                 "titre": html.unescape(titre),
-                "extrait": nettoyer_extrait(entry.get("summary")),
+                "resume": nettoyer_extrait(entry.get("summary")),
                 "lien": lien,
-                "date_publication": _date_utc(entry),
+                "publie_le": _date_utc(entry),
+                "rubrique": _rubrique(entry),
+                "payload": _payload(entry),
             }
         )
     return items
@@ -91,6 +113,58 @@ def main(argv: list[str] | None = None) -> None:
     out = args.out or Path("data/raw") / f"{slugifier(args.source)}_{horodatage}.json"
     ecrire_json(items, out)
     print(f"{len(items)} items -> {out}")
+
+
+@dataclass
+class Reponse:
+    code: int
+    contenu: bytes = b""
+    etag: str | None = None
+    last_modified: str | None = None
+
+
+def _en_tete(headers, nom: str) -> str | None:
+    return headers.get(nom) if headers else None
+
+
+def fetch_conditionnel(
+    url: str,
+    timeout: float = 15.0,
+    etag: str | None = None,
+    last_modified: str | None = None,
+) -> Reponse:
+    """Telecharge un flux en envoyant If-None-Match / If-Modified-Since si on les connait.
+
+    304 = rien de neuf (pas une erreur). Un 403 reste un 403 : aucun contournement.
+    """
+    entetes = {"User-Agent": USER_AGENT}
+    if etag:
+        entetes["If-None-Match"] = etag
+    if last_modified:
+        entetes["If-Modified-Since"] = last_modified
+    req = urllib.request.Request(url, headers=entetes)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return Reponse(
+                resp.status,
+                resp.read(),
+                _en_tete(resp.headers, "ETag"),
+                _en_tete(resp.headers, "Last-Modified"),
+            )
+    except urllib.error.HTTPError as exc:
+        # urllib leve HTTPError pour le 304 comme pour les 4xx/5xx : on garde le code
+        return Reponse(
+            exc.code,
+            b"",
+            _en_tete(exc.headers, "ETag"),
+            _en_tete(exc.headers, "Last-Modified"),
+        )
+
+
+def fetch_statut(url: str, timeout: float = 15.0) -> tuple[int, bytes]:
+    """Version simple : (code_http, contenu). Un 403 reste un 403."""
+    reponse = fetch_conditionnel(url, timeout)
+    return reponse.code, reponse.contenu
 
 
 if __name__ == "__main__":
