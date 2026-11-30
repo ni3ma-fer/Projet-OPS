@@ -160,6 +160,60 @@ Le rapport donne :
 Une règle trop gourmande se voit à deux endroits : sa part dans « par règle », et une source en tête
 du tableau « par source ».
 
+## Évaluation des règles : poids et précision
+
+But : savoir, **avant de modifier une règle**, combien elle pèse et si elle a raison. Code :
+`src/gazette/evaluation.py`. Rapport : `data/rapports/regles-AAAA-MM-JJ.md`.
+
+```bash
+python -m gazette.evaluation echantillon   # ajoute des articles à juger dans evaluation/annotations.csv
+#   -> remplir la colonne `pollution` : oui / non (et un commentaire si besoin)
+python -m gazette.evaluation rapport       # poids + précision + diagnostic par règle
+```
+
+**Le poids** se mesure sans annotation, sur tout le brut disponible (48 h) :
+
+| Mesure | Ce qu'elle dit |
+|---|---|
+| `seule` | articles que la règle écarterait si elle était seule. C'est sa portée réelle, indépendante de l'ordre. |
+| `effective` | articles qu'elle écarte vraiment (première règle qui répond). C'est ce que compte le rapport de qualité. |
+| `exclusive` | articles qu'aucune autre règle de contenu n'écarte. C'est **ce qu'on perd si on la supprime**. |
+| part par source | une règle qui retire plus de 30 % d'une source (au moins 10 entrées) est signalée « pèse lourd ». |
+| chevauchements | deux règles sur le même article : l'ordre décide laquelle est comptée. |
+
+**La précision** demande un jugement humain sur un échantillon :
+
+- **Échantillon stratifié.** On tire jusqu'à 15 rejets par règle et 40 articles gardés, au hasard avec une graine fixe (donc reproductible), sans reprendre un article déjà jugé.
+- **On juge l'article, pas la décision.** La question est « est-ce de la pollution pour une gazette d'actualité ? ». Une règle modifiée est donc réévaluée sur les mêmes annotations, sans tout rejuger.
+- **Précision d'une règle** : la part des articles qu'elle écarte que l'humain juge « oui ». Elle est donnée avec un intervalle de Wilson à 95 % : sur 10 annotations parfaites, on ne peut pas affirmer mieux que 72 %.
+- **Fuite** : un article gardé jugé « oui » est une pollution qu'aucune règle n'attrape. C'est une piste pour une nouvelle règle. La **couverture** est la part des pollutions jugées qui sont bien écartées.
+
+**Diagnostic automatique** (seuils en tête de `evaluation.py`) :
+
+| Diagnostic | Ce qu'il signale |
+|---|---|
+| `TROP BLOQUANTE` | précision < 90 % sur au moins 10 annotations |
+| `pèse lourd sur …` | la règle retire plus de 30 % d'une source |
+| `précision inconnue` | moins de 10 annotations : il faut annoter avant de conclure |
+| `inactive` | ne se déclenche pas sur le corpus : garde-fou (R07, R08) ou règle morte |
+| `redondante` | ne se déclenche que sur des articles déjà écartés par une règle placée avant |
+
+**Modifier une règle, la bonne boucle :**
+1. Lancer le rapport et repérer la règle `TROP BLOQUANTE` ou qui `pèse lourd`.
+2. Lire ses faux positifs (section du rapport).
+3. Modifier la règle et ajouter un test sur un faux positif.
+4. Relancer le rapport : la précision et le poids se recalculent sur les mêmes annotations.
+5. Noter le changement et son effet mesuré dans le journal des ajustements.
+
+**Premier rapport (30/11, 785 articles, avant annotation)** :
+- `R09` pèse plus de 30 % sur cinq titres EBRA (DNA, L'Alsace, Le Progrès, Le Bien Public, L'Est Républicain). C'est attendu : le groupe partage ses articles.
+- `R10` est passé de 1 à 13 rejets. Il s'agit surtout de la même information couverte par plusieurs journaux : la condamnation de Rima Hassan apparaît dans Ouest-France, Le Monde, La Croix, L'Humanité, HuffPost et 7 titres EBRA.
+  - Ce sont des reprises de dépêche (R10 a raison) ou des articles distincts (R10 efface un signal utile au TD 5) ?
+  - **C'est l'annotation qui tranchera.**
+- `R06` attrape le gabarit `$content.TitleNoTags` dans 6 titres EBRA, et pas seulement un.
+
+`evaluation/annotations.csv` est versionné : c'est un travail d'équipe. Il ne contient que des titres et des liens, ce qu'on a le droit de garder. Il est séparé par des `;` et encodé en UTF-8 avec BOM, pour s'ouvrir dans Excel comme dans VS Code.
+
 ## Journal des ajustements
 
 À remplir après chaque lecture du rapport : date, règle, ce qui a changé, pourquoi, effet mesuré.
