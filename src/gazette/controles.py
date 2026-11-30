@@ -16,9 +16,12 @@ import argparse
 import hashlib
 import json
 import os
+import smtplib
+import ssl
 import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from pathlib import Path
 
 SEUIL_REJET = float(os.getenv("QUALITE_SEUIL_REJET", "0.8"))
@@ -42,8 +45,12 @@ def mesurer(conn, maintenant: datetime) -> dict:
         "SELECT count(*) FROM articles_propres WHERE publie_le > %s",
         (maintenant + TOLERANCE_FUTUR,),
     ).fetchone()[0]
+    from gazette.regles import GABARIT
+
+    # « titre vide » au sens de R06 : vide, ou gabarit du CMS jamais rempli
     titres_vides = conn.execute(
-        "SELECT count(*) FROM articles_propres WHERE btrim(titre) = ''"
+        "SELECT count(*) FROM articles_propres WHERE btrim(titre) = '' OR titre ~ %s",
+        (GABARIT.pattern,),
     ).fetchone()[0]
     gardes_24h = conn.execute(
         "SELECT count(*) FROM articles_propres WHERE nettoye_le >= %s",
@@ -128,7 +135,44 @@ def doit_alerter(sig: str, precedente: dict, maintenant: datetime) -> bool:
     return maintenant - datetime.fromisoformat(precedente["envoyee_le"]) >= RAPPEL_ALERTE
 
 
-def envoyer_alerte(texte: str, url: str | None = None) -> bool:
+def construire_mail(sujet: str, texte: str, expediteur: str, destinataires: list[str]) -> EmailMessage:
+    mail = EmailMessage()
+    mail["Subject"] = sujet
+    mail["From"] = expediteur
+    mail["To"] = ", ".join(destinataires)
+    mail.set_content(texte)  # UTF-8 : accents et emoji passent
+    return mail
+
+
+def envoyer_mail(sujet: str, texte: str) -> bool:
+    """Envoie l'alerte par SMTP (ALERTE_SMTP_*, ALERTE_MAIL_TO). False si non configuré.
+
+    Port 465 : SSL direct ; autre port (587 par défaut) : STARTTLS. Avec Gmail, le mot de passe
+    est un « mot de passe d'application », jamais celui du compte.
+    """
+    hote = os.getenv("ALERTE_SMTP_HOST")
+    destinataires = [d.strip() for d in os.getenv("ALERTE_MAIL_TO", "").split(",") if d.strip()]
+    if not hote or not destinataires:
+        return False
+    port = int(os.getenv("ALERTE_SMTP_PORT", "587"))
+    utilisateur = os.getenv("ALERTE_SMTP_USER")
+    expediteur = os.getenv("ALERTE_MAIL_FROM") or utilisateur or "gazette@localhost"
+    mail = construire_mail(sujet, texte, expediteur, destinataires)
+    contexte = ssl.create_default_context()
+    if port == 465:
+        serveur = smtplib.SMTP_SSL(hote, port, timeout=15, context=contexte)
+    else:
+        serveur = smtplib.SMTP(hote, port, timeout=15)
+    with serveur:
+        if port != 465:
+            serveur.starttls(context=contexte)
+        if utilisateur:
+            serveur.login(utilisateur, os.getenv("ALERTE_SMTP_PASSWORD", ""))
+        serveur.send_message(mail)
+    return True
+
+
+def envoyer_webhook(texte: str, url: str | None = None) -> bool:
     """POST vers un webhook Discord ou Slack (ALERTE_WEBHOOK_URL). False si non configuré."""
     url = url or os.getenv("ALERTE_WEBHOOK_URL")
     if not url:
@@ -140,6 +184,18 @@ def envoyer_alerte(texte: str, url: str | None = None) -> bool:
     )
     with urllib.request.urlopen(requete, timeout=10) as reponse:
         return 200 <= reponse.status < 300
+
+
+def envoyer_alerte(texte: str) -> list[str]:
+    """Envoie l'alerte sur tous les canaux configurés (mail, puis webhook). Renvoie les canaux
+    qui l'ont reçue ; liste vide = aucun canal configuré."""
+    sujet = texte.splitlines()[0].replace("🚨 ", "[ALERTE] ")
+    canaux = []
+    if envoyer_mail(sujet, texte):
+        canaux.append("mail")
+    if envoyer_webhook(texte):
+        canaux.append("webhook")
+    return canaux
 
 
 # ---- Tâche complète ----
@@ -176,11 +232,13 @@ def controler(conn, passage_id: int, maintenant: datetime | None = None) -> dict
             alerte = "deja_envoyee"
         else:
             try:
-                envoyee = envoyer_alerte(message_alerte(echecs, passage_id))
-            except OSError as exc:  # webhook injoignable : on le dit, sans masquer les contrôles
+                canaux = envoyer_alerte(message_alerte(echecs, passage_id))
+            except (OSError, smtplib.SMTPException) as exc:
+                # SMTP ou webhook injoignable : on le dit, sans masquer les contrôles
                 envoyee, alerte = False, f"echec_envoi: {exc}"
             else:
-                alerte = "envoyee" if envoyee else "non_configuree"
+                envoyee = bool(canaux)
+                alerte = f"envoyee ({', '.join(canaux)})" if canaux else "non_configuree"
             if envoyee:
                 etat.parent.mkdir(parents=True, exist_ok=True)
                 etat.write_text(
@@ -203,9 +261,10 @@ def main() -> None:
     args = parser.parse_args()
     if args.test_alerte:
         faux = Controle("test_alerte", False, 1, 0, "alerte de test déclenchée à la main")
-        envoyee = envoyer_alerte(message_alerte([faux], None))
-        print("alerte envoyée" if envoyee else "ALERTE_WEBHOOK_URL non configurée")
-        raise SystemExit(0 if envoyee else 1)
+        canaux = envoyer_alerte(message_alerte([faux], None))
+        print(f"alerte envoyée : {', '.join(canaux)}" if canaux
+              else "aucun canal configuré (ALERTE_SMTP_HOST + ALERTE_MAIL_TO, ou ALERTE_WEBHOOK_URL)")
+        raise SystemExit(0 if canaux else 1)
     parser.print_help()
 
 

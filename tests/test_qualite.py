@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+from typing import ClassVar
 
 from gazette.controles import (
     Controle,
@@ -151,3 +152,55 @@ def test_migration_002_cree_les_tables_du_td():
     sql = (DOSSIER / "002_qualite.sql").read_text(encoding="utf-8")
     for table in ("articles_propres", "rejets", "passages_qualite", "controles"):
         assert f"CREATE TABLE {table}" in sql
+
+
+class _FauxSMTP:
+    """Remplace smtplib.SMTP : enregistre ce qui serait envoyé, sans réseau."""
+    envoyes: ClassVar[list] = []
+
+    def __init__(self, hote, port, timeout=None):
+        self.hote, self.port, self.tls, self.login_ = hote, port, False, None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def starttls(self, context=None):
+        self.tls = True
+
+    def login(self, utilisateur, mot_de_passe):
+        self.login_ = (utilisateur, mot_de_passe)
+
+    def send_message(self, mail):
+        _FauxSMTP.envoyes.append((self, mail))
+
+
+def test_alerte_par_mail(monkeypatch):
+    from gazette import controles
+
+    _FauxSMTP.envoyes = []
+    monkeypatch.setattr(controles.smtplib, "SMTP", _FauxSMTP)
+    monkeypatch.delenv("ALERTE_WEBHOOK_URL", raising=False)
+    monkeypatch.setenv("ALERTE_SMTP_HOST", "smtp.exemple.fr")
+    monkeypatch.setenv("ALERTE_SMTP_USER", "gazette@exemple.fr")
+    monkeypatch.setenv("ALERTE_SMTP_PASSWORD", "secret")
+    monkeypatch.setenv("ALERTE_MAIL_TO", "a@exemple.fr, b@exemple.fr")
+
+    texte = message_alerte([Controle("aucun_titre_vide", False, 2, 0, "2 titre(s) vide(s)")], 7)
+    assert controles.envoyer_alerte(texte) == ["mail"]
+    serveur, mail = _FauxSMTP.envoyes[0]
+    assert (serveur.hote, serveur.port, serveur.tls) == ("smtp.exemple.fr", 587, True)
+    assert serveur.login_ == ("gazette@exemple.fr", "secret")
+    assert mail["To"] == "a@exemple.fr, b@exemple.fr"
+    assert mail["Subject"].startswith("[ALERTE] La gazette : 1 contrôle")
+    assert "aucun_titre_vide" in mail.get_content()
+
+
+def test_alerte_sans_canal_configure(monkeypatch):
+    from gazette import controles
+
+    for variable in ("ALERTE_SMTP_HOST", "ALERTE_MAIL_TO", "ALERTE_WEBHOOK_URL"):
+        monkeypatch.delenv(variable, raising=False)
+    assert controles.envoyer_alerte("test") == []

@@ -38,9 +38,15 @@ services:
       SOURCES_CSV: /opt/airflow/sources.csv
       RAW_DATA_DIR: /opt/airflow/data/raw
       STATE_DIR: /opt/airflow/data/etat
-      # Qualite (TD 4) : rapport du jour, metriques pour le TD 8, alerte vers le canal de l'equipe
+      # Qualite (TD 4) : rapport du jour, metriques pour le TD 8, alerte par mail (et webhook optionnel)
       RAPPORTS_DIR: /opt/airflow/data/rapports
       METRIQUES_DIR: /opt/airflow/data/metriques
+      ALERTE_SMTP_HOST: ${ALERTE_SMTP_HOST:-}
+      ALERTE_SMTP_PORT: ${ALERTE_SMTP_PORT:-587}
+      ALERTE_SMTP_USER: ${ALERTE_SMTP_USER:-}
+      ALERTE_SMTP_PASSWORD: ${ALERTE_SMTP_PASSWORD:-}
+      ALERTE_MAIL_FROM: ${ALERTE_MAIL_FROM:-}
+      ALERTE_MAIL_TO: ${ALERTE_MAIL_TO:-}
       ALERTE_WEBHOOK_URL: ${ALERTE_WEBHOOK_URL:-}
       QUALITE_SEUIL_REJET: ${QUALITE_SEUIL_REJET:-0.8}
     volumes:
