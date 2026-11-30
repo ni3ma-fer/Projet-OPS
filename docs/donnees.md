@@ -1,5 +1,5 @@
 
-# Dictionnaire des données (TD 3)
+# Dictionnaire des données (TD 3, complété au TD 4)
 
 Trois endroits portent des données : le **brut** (articles collectés), la table **`sources`** (catalogue et état de chaque journal) et les **journaux** (une ligne JSON par source et par passage).
 
@@ -79,3 +79,71 @@ Une ligne JSON par événement, sur la sortie standard (visible dans les journau
 ## 4. Fichiers d'état (secondaires)
 
 `data/etat/<slug>.json` et `data/etat/etat_sources.csv` : copie de l'état de chaque source, écrite à chaque passage. La table `sources` fait référence ; ces fichiers sont conservés pour un rapport lisible sans base.
+
+## 5. Données nettoyées (TD 4, PostgreSQL)
+
+Créées par la migration `src/gazette/migrations/002_qualite.sql` (la colonne `nb_reprises` par
+`003_reprises.sql`), alimentées à chaque passage par la
+tâche `nettoyer` du DAG `collecte_sources`. Règles et contrôles : `docs/qualite.md`.
+
+### `articles_propres` : ce que l'édition a le droit d'utiliser
+
+| Colonne | Type | Description |
+|---|---|---|
+| `id` | texte, clé | **Identifiant de la ligne du brut** (`sha256(slug + lien)`, 16 car.) : lien de traçabilité. |
+| `source` | texte | Nom du journal (= `sources.nom`). |
+| `lien` | texte | Adresse de l'article chez l'éditeur (lien retour obligatoire dans l'édition). |
+| `titre` | texte, non vide | Titre normalisé (HTML, entités, encodage, espaces). |
+| `extrait` | texte, ≤ 300 car. | Résumé normalisé et borné. |
+| `rubrique` | texte ou `null` | Rubrique normalisée. |
+| `publie_le` | horodatage UTC | Date de publication. |
+| `recupere_le` | horodatage UTC | Moment de la collecte (copié du brut). |
+| `cle_titre` | texte | Titre réduit pour le dédoublonnage (sans surtitre, accents, ponctuation). |
+| `fichier_brut` | texte | Fichier JSON Lines d'origine (`dt=2026-11-30/le-monde.jsonl`). |
+| `passage_id` | entier | Passage de qualité qui l'a gardé (`passages_qualite.id`). |
+| `nettoye_le` | horodatage | Moment de l'insertion. |
+| `nb_reprises` | entier, ≥ 0 | Reprises du même titre par d'autres journaux, écartées par `R09` / `R10` (0 = jamais repris). Sert au poids d'un thème au TD 5. |
+
+### `rejets` : ce qui a été écarté, et pourquoi
+
+Mêmes `id`, `source`, `lien`, `titre`, `publie_le`, `fichier_brut`, `passage_id`, plus :
+`regle` (identifiant, `R01_publi`…), `detail` (pourquoi, lisible : « même titre que L'Alsace »,
+« Jaccard 0.86 avec un titre de Libération »), `rejete_le`.
+
+### `passages_qualite` et `controles`
+
+`passages_qualite` : une ligne par passage (`debut`, `fin`, `entres`, `gardes`, `rejetes`, `bilan`
+JSON avec les rejets par règle et les purges). `controles` : une ligne par fait vérifié et par
+passage (`nom`, `ok`, `valeur`, `seuil`, `detail`).
+
+## 6. Contrat de données
+
+**Fraîcheur.**
+- La collecte passe toutes les 30 min, puis `nettoyer` et `controler` dans le même run.
+- Un article est dans `articles_propres` au plus ~30 min après sa parution dans le flux.
+- Le brut ne garde que les articles de moins de 24 h. Le contrôle `articles_propres_alimentee` alerte si rien n'est entré depuis 24 h.
+
+**Rétention** (appliquée à chaque passage, sauf mention contraire) :
+
+| Donnée | Durée | Où ça va ensuite |
+|---|---|---|
+| Brut JSON Lines | 48 h | supprimé (`purger_anciens`) |
+| `articles_propres` | 90 jours après `publie_le` | supprimé (`purger_retention`) |
+| `rejets` | 30 jours | supprimé : sert à régler les règles, pas d'archive |
+| Rapports de qualité | 90 jours | à purger avec les éditions (TD 7) |
+| Éditions HTML | 30 jours en ligne | au-delà, déplacées vers un stockage froid (à mettre en place avec la publication) |
+
+**Pourquoi 48 h de brut, et pas 90 jours comme l'exemple de l'énoncé :** les CGU de La Tribune limitent la conservation des contenus téléchargés à 48 h (la clause la plus stricte de nos sources, voir `docs/cadrage.md`), et le brut ne sert qu'à rejouer le nettoyage d'une édition qui ne porte que sur les dernières 24 h, ce que 48 h couvrent avec un jour de marge en cas de panne, tandis que ce qui doit durer (titre, extrait, lien, date, source) est conservé 90 jours dans `articles_propres`.
+
+**Ce qu'on ne stocke pas :**
+- le texte intégral, les images et les commentaires ;
+- le nom de l'auteur ;
+- aucune donnée personnelle (pas de compte, pas de lecteur, pas d'adresse IP).
+
+On ne garde que ce qu'on a le droit de republier : titre, extrait court (300 caractères), lien, date et source.
+
+**Traçabilité.**
+- **Article propre → brut :** l'`id` d'un article propre (ou rejeté) est celui de sa ligne dans le brut.
+- **Brut → fichier :** `fichier_brut` donne le fichier JSON Lines d'origine, et `source` mène à la ligne de la table `sources` (URL du flux, état de la collecte).
+- **Article → passage :** `passage_id` donne le passage de qualité, avec son bilan et ses contrôles.
+- **Après les 48 h du brut :** l'`id` et le `lien` restent la preuve d'origine, car `id = sha256(slug + lien)` se recalcule.
