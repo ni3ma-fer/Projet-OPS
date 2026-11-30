@@ -112,20 +112,40 @@ def mesurer_poids(articles: list[dict], maintenant: datetime) -> dict:
 
 
 # ---- Précision (pur) ----
-def decision_actuelle(annotation: dict, maintenant: datetime) -> list[str]:
+def decision_actuelle(
+    annotation: dict, maintenant: datetime, doublons_actuels: dict[str, str | None] | None = None,
+) -> list[str]:
     """Règles qui écarteraient aujourd'hui l'article annoté (code actuel des règles).
-    Les doublons dépendent du contexte du passage : on garde la décision enregistrée."""
+
+    Les doublons dépendent du contexte (les autres articles) : si l'article est encore dans le
+    corpus, `doublons_actuels` donne la décision du code actuel ({id: R09, R10 ou None}) ;
+    sinon (brut purgé), on garde la décision enregistrée au tirage."""
     article = normaliser_article({
         "titre": annotation["titre"], "resume": "", "lien": annotation["lien"],
         "rubrique": annotation["rubrique"] or None, "publie_le": annotation["publie_le"],
     })
     ids = declenchements(article, maintenant)
-    if annotation["decision"] in (R09, R10):
-        ids.append(annotation["decision"])
+    if doublons_actuels is not None and annotation["id"] in doublons_actuels:
+        doublon = doublons_actuels[annotation["id"]]
+    else:
+        doublon = annotation["decision"] if annotation["decision"] in (R09, R10) else None
+    if doublon:
+        ids.append(doublon)
     return ids
 
 
-def mesurer_precision(annotations: list[dict], maintenant: datetime) -> dict:
+def doublons_du_corpus(articles: list[dict], maintenant: datetime) -> dict[str, str | None]:
+    """{id: R09 / R10 / None} selon le code actuel : rejugé dans le contexte du corpus."""
+    gardes, rejetes = trier(articles, maintenant=maintenant)
+    decisions: dict[str, str | None] = {a["id"]: None for a in gardes}
+    decisions.update({a["id"]: a["regle"] if a["regle"] in (R09, R10) else None for a in rejetes})
+    return decisions
+
+
+def mesurer_precision(
+    annotations: list[dict], maintenant: datetime,
+    doublons_actuels: dict[str, str | None] | None = None,
+) -> dict:
     """Précision de chaque règle et fuites, sur les articles annotés oui / non."""
     juges = [a for a in annotations if a["pollution"].strip().lower() in ("oui", "non")]
     par_regle: dict[str, dict] = {rid: {"vrais": 0, "faux": 0, "faux_exemples": []} for rid in IDS}
@@ -133,7 +153,7 @@ def mesurer_precision(annotations: list[dict], maintenant: datetime) -> dict:
     for a in juges:
         pollution = a["pollution"].strip().lower() == "oui"
         pollutions += pollution
-        ids = decision_actuelle(a, maintenant)
+        ids = decision_actuelle(a, maintenant, doublons_actuels)
         for rid in ids:
             if pollution:
                 par_regle[rid]["vrais"] += 1
@@ -316,7 +336,8 @@ def main() -> None:
 
     from gazette.qualite import dossier_rapports
 
-    texte = rendre_rapport(mesurer_poids(corpus, maintenant), mesurer_precision(annotations, maintenant),
+    texte = rendre_rapport(mesurer_poids(corpus, maintenant), mesurer_precision(annotations, maintenant,
+                                              doublons_du_corpus(corpus, maintenant)),
                            maintenant.date().isoformat())
     chemin = dossier_rapports() / f"regles-{maintenant.date().isoformat()}.md"
     chemin.parent.mkdir(parents=True, exist_ok=True)

@@ -114,3 +114,14 @@ def test_rapport_contient_le_tableau_et_les_sections():
     assert "| `R05_rubrique` | 3 | 2 | 2 |" in texte
     for section in ("Faux positifs", "Fuites", "Chevauchements"):
         assert section in texte
+
+
+def test_doublons_rejuges_avec_le_code_actuel():
+    # annoté « non » alors que R10 l'avait écarté au tirage : si le code actuel le garde, ce
+    # n'est plus un faux positif de R10 ; sans contexte (brut purgé), la décision du tirage reste
+    a = annotation(1, "Rima Hassan condamnée par la justice ce lundi", "R10_doublon_approx", "non")
+    a["id"] = "x1"
+    sans_contexte = mesurer_precision([a], MAINTENANT)
+    assert sans_contexte["regles"]["R10_doublon_approx"]["faux"] == 1
+    avec_contexte = mesurer_precision([a], MAINTENANT, {"x1": None})
+    assert avec_contexte["regles"]["R10_doublon_approx"]["annotes"] == 0
