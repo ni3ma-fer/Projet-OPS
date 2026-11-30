@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from gazette.normalisation import normaliser_article
-from gazette.regles import IDS, R09, R10, jaccard, premiere_regle, trier
+from gazette.regles import IDS, R09, R10, jaccard, premiere_regle, similitude_extrait, trier
 
 MAINTENANT = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
 FIXTURE = Path(__file__).parent / "fixtures" / "brut_pollue.jsonl"
@@ -116,6 +116,86 @@ def test_r10_jaccard():
     assert jaccard(abcd, frozenset(["a", "b", "c", "e"])) == 0.6
     courts = [article("Coupe de France", lien="1"), article("Coupe de France féminine", lien="2")]
     assert len(trier(courts, maintenant=MAINTENANT)[0]) == 2  # titres courts : pas de Jaccard
+
+
+def avec_extrait(titre, extrait, lien):
+    a = article(titre, lien=lien)
+    a["resume"] = extrait
+    return a
+
+
+DEPECHE = "L'eurodéputée a été condamnée lundi à six mois de prison avec sursis pour apologie du terrorisme."
+AUTRE = "Le tribunal correctionnel de Paris a rendu son verdict dans le procès de la militante franco-palestinienne."
+
+
+def test_r10_extrait_identique_reste_une_reprise():
+    # même dépêche reprise par deux titres du même groupe : extrait identique
+    t1 = "Procès pour apologie du terrorisme : Rima Hassan condamnée à six mois de prison avec sursis"
+    original = avec_extrait(t1, DEPECHE, "1")
+    reprise = avec_extrait(t1 + " ce lundi", DEPECHE, "2")
+    gardes, rejetes = trier([original, reprise], maintenant=MAINTENANT)
+    assert len(gardes) == 1 and rejetes[0]["regle"] == R10
+    assert "extrait 1.00" in rejetes[0]["detail"]
+
+
+def test_r10_extrait_different_garde_les_deux_redactions():
+    # titres proches mais deux rédactions : l'extrait diffère, R10 ne doit pas écarter (cas du 30/11)
+    t1 = "Procès pour apologie du terrorisme : Rima Hassan condamnée à six mois de prison avec sursis"
+    a = avec_extrait(t1, DEPECHE, "1")
+    b = avec_extrait(t1 + " ce lundi", AUTRE, "2")
+    gardes, rejetes = trier([a, b], maintenant=MAINTENANT)
+    assert len(gardes) == 2 and rejetes == []
+
+
+def test_r10_sans_extrait_retombe_sur_le_titre_seul():
+    t1 = "Procès pour apologie du terrorisme : Rima Hassan condamnée à six mois de prison avec sursis"
+    a = avec_extrait(t1, "", "1")
+    b = avec_extrait(t1 + " ce lundi", AUTRE, "2")
+    gardes, rejetes = trier([a, b], maintenant=MAINTENANT)
+    assert len(gardes) == 1 and rejetes[0]["regle"] == R10
+
+
+def test_r10_extrait_d_un_passage_precedent():
+    t1 = "Procès pour apologie du terrorisme : Rima Hassan condamnée à six mois de prison avec sursis"
+    ancien = avec_extrait(t1, DEPECHE, "1")
+    nouveau = avec_extrait(t1 + " ce lundi", AUTRE, "2")
+    cles = {ancien["cle_titre"]: "L'Alsace"}
+    extraits = {ancien["cle_titre"]: DEPECHE}
+    gardes, rejetes = trier([nouveau], cles, MAINTENANT, extraits)
+    assert len(gardes) == 1 and rejetes == []
+
+
+def test_r09_meme_titre_extraits_differents_garde_les_deux():
+    # cas du 30/11 : « Rima Hassan condamnée… » écrit par deux rédactions sous le même titre
+    titre = "Rima Hassan condamnée à six mois de prison avec sursis pour apologie du terrorisme"
+    a = avec_extrait(titre, DEPECHE, "1")
+    b = avec_extrait(titre, AUTRE, "2")
+    gardes, rejetes = trier([a, b], maintenant=MAINTENANT)
+    assert len(gardes) == 2 and rejetes == []
+
+
+def test_r09_meme_titre_meme_extrait_reste_un_doublon():
+    titre = "Rima Hassan condamnée à six mois de prison avec sursis pour apologie du terrorisme"
+    a = avec_extrait(titre, DEPECHE, "1")
+    b = avec_extrait(titre, DEPECHE, "2")
+    gardes, rejetes = trier([a, b], maintenant=MAINTENANT)
+    assert len(gardes) == 1 and rejetes[0]["regle"] == R09
+
+
+def test_r09_troisieme_copie_comparee_a_tous_les_originaux_gardes():
+    titre = "Rima Hassan condamnée à six mois de prison avec sursis pour apologie du terrorisme"
+    a = avec_extrait(titre, DEPECHE, "1")
+    b = avec_extrait(titre, AUTRE, "2")
+    c = avec_extrait(titre, DEPECHE, "3")  # copie de a : doit être écartée même si b est gardé
+    for article_, date in ((a, "08:00"), (b, "08:01"), (c, "08:02")):
+        article_["publie_le"] = f"2026-11-30T{date}:00+00:00"
+    gardes, rejetes = trier([a, b, c], maintenant=MAINTENANT)
+    assert len(gardes) == 2 and [x["lien"] for x in rejetes] == ["3"]
+
+
+def test_similitude_extrait_trop_court():
+    court = frozenset(["a", "b"])
+    assert similitude_extrait(court, court) is None
 
 
 def test_identifiants_uniques_et_numerotes():

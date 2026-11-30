@@ -49,6 +49,7 @@ services:
       ALERTE_MAIL_TO: ${ALERTE_MAIL_TO:-}
       ALERTE_WEBHOOK_URL: ${ALERTE_WEBHOOK_URL:-}
       QUALITE_SEUIL_REJET: ${QUALITE_SEUIL_REJET:-0.8}
+      QUALITE_SEUIL_REGLE: ${QUALITE_SEUIL_REGLE:-0.3}
     volumes:
       - ./dags:/opt/airflow/dags
       - ./sources.csv:/opt/airflow/sources.csv:ro

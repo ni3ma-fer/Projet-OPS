@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from gazette.normalisation import normaliser_article
-from gazette.regles import IDS, trier
+from gazette.regles import IDS, MIN_ENTREES_SOURCE, SEUIL_POIDS_SOURCE, regles_lourdes, trier
 
 RETENTION_PROPRES = timedelta(days=90)
 RETENTION_REJETS = timedelta(days=30)
@@ -55,6 +55,15 @@ def cles_recentes(conn, maintenant: datetime) -> dict[str, str]:
         (maintenant - FENETRE_DOUBLONS,),
     ).fetchall()
     return {cle: source for cle, source in lignes}
+
+
+def extraits_recents(conn, maintenant: datetime) -> dict[str, str]:
+    """{cle_titre: extrait} des articles propres récents : R10 compare aussi l'extrait."""
+    lignes = conn.execute(
+        "SELECT cle_titre, extrait FROM articles_propres WHERE publie_le >= %s",
+        (maintenant - FENETRE_DOUBLONS,),
+    ).fetchall()
+    return {cle: extrait for cle, extrait in lignes}
 
 
 def enregistrer(conn, passage_id: int, gardes: list[dict], rejetes: list[dict]) -> None:
@@ -139,6 +148,13 @@ def stats_jour(conn, jour: date) -> dict:
         s = par_source.setdefault(source, {"gardes": 0, "rejetes": 0, "regles": {}})
         s["rejetes"] += n
         s["regles"][regle] = n
+    lourdes = regles_lourdes(par_source)
+    for lourde in lourdes[:12]:  # les exemples à lire avant de toucher à la règle
+        lourde["exemples"] = [t for (t,) in conn.execute(
+            f"SELECT titre FROM rejets WHERE passage_id IN ({passages}) AND regle = %s"
+            " AND source = %s ORDER BY titre LIMIT 3",
+            (debut, fin, lourde["regle"], lourde["source"]),
+        ).fetchall()]
     top5 = [
         {"regle": r, "source": s, "nombre": n, "exemple": t, "detail": d}
         for r, s, n, t, d in conn.execute(
@@ -160,7 +176,7 @@ def stats_jour(conn, jour: date) -> dict:
     return {
         "jour": jour.isoformat(), "passages": nb_passages, "entres": entres,
         "gardes": gardes, "rejetes": rejetes, "par_regle": par_regle,
-        "par_source": par_source, "top5": top5, "repris": repris,
+        "par_source": par_source, "top5": top5, "repris": repris, "lourdes": lourdes,
     }
 
 
@@ -207,6 +223,27 @@ def rendre_rapport(stats: dict, controles: list[dict] | None = None) -> str:
             f"| {source} | {entres} | {s['gardes']} | {s['rejetes']} | {_pct(s['rejetes'], entres)}"
             f" | {regles or '-'} |"
         )
+    lignes += ["", "## Règles à regarder", ""]
+    if stats.get("lourdes"):
+        intro = (f"Règles qui retirent plus de {SEUIL_POIDS_SOURCE * 100:.0f} % d'une source "
+                 f"(au moins {MIN_ENTREES_SOURCE} entrées). Lire les exemples avant de toucher au code.")
+        lignes += [
+            intro,
+            "",
+            "| Règle | Source | Rejets | Part | Nature | Exemples |",
+            "|---|---|---:|---:|---|---|",
+        ]
+        for x in stats["lourdes"]:
+            nature = ("doublon : attendu si le groupe partage ses dépêches" if x["doublon"]
+                      else "règle de contenu : alerte par mail, à vérifier")
+            exemples = " ; ".join(t[:60].replace("|", "/") for t in x.get("exemples", [])) or "-"
+            lignes.append(
+                f"| `{x['regle']}` | {x['source']} | {x['rejets']}/{x['entres']} | "
+                f"{x['part'] * 100:.0f} % | {nature} | {exemples} |"
+            )
+    else:
+        lignes.append(f"Aucune règle ne retire plus de {SEUIL_POIDS_SOURCE * 100:.0f} % d'une "
+                      f"source (au moins {MIN_ENTREES_SOURCE} entrées).")
     lignes += ["", "## Les cinq rejets les plus fréquents", ""]
     if stats["top5"]:
         lignes += ["| Règle | Source | Nombre | Exemple | Pourquoi |", "|---|---|---:|---|---|"]
@@ -253,7 +290,9 @@ def passer(conn, racine: Path, maintenant: datetime | None = None) -> dict:
     deja = ids_deja_traites(conn, [i["id"] for i in brut])
     nouveaux = [normaliser_article(i) for i in brut if i["id"] not in deja]
     with conn.transaction():
-        gardes, rejetes = trier(nouveaux, cles_recentes(conn, maintenant), maintenant)
+        gardes, rejetes = trier(
+            nouveaux, cles_recentes(conn, maintenant), maintenant, extraits_recents(conn, maintenant)
+        )
         passage_id = conn.execute(
             "INSERT INTO passages_qualite (debut, entres, gardes, rejetes)"
             " VALUES (%s, %s, %s, %s) RETURNING id",

@@ -29,7 +29,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from gazette.normalisation import normaliser_article
-from gazette.regles import IDS, R09, R10, REGLES, trier
+from gazette.regles import (
+    IDS,
+    MIN_ENTREES_SOURCE,
+    R09,
+    R10,
+    REGLES,
+    SEUIL_POIDS_SOURCE,
+    trier,
+)
 
 ANNOTATIONS = Path("evaluation/annotations.csv")
 COLONNES = ["id", "tire_le", "source", "publie_le", "rubrique", "titre", "lien",
@@ -39,8 +47,7 @@ GARDE = "GARDE"
 # Seuils du diagnostic (à discuter en équipe, comme les règles)
 MIN_ANNOTATIONS = 10        # en dessous, la précision n'est pas mesurée
 PRECISION_MIN = 0.9         # précision observée en dessous : trop de faux positifs
-POIDS_SOURCE_MAX = 0.3      # une règle qui retire plus de 30 % d'une source pèse lourd
-MIN_ENTREES_SOURCE = 10
+POIDS_SOURCE_MAX = SEUIL_POIDS_SOURCE  # une règle qui retire plus de 30 % d'une source pèse lourd
 
 
 # ---- Statistique ----

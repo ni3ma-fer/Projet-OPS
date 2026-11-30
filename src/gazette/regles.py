@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from gazette.normalisation import encodage_casse
+from gazette.normalisation import cle_titre, encodage_casse
 
 # ---- Configuration (à ajuster après lecture des rapports : noter le changement dans
 # docs/qualite.md) ----
@@ -52,6 +52,12 @@ TOLERANCE_FUTUR = timedelta(minutes=5)
 # R10 : deux titres sont « les mêmes à deux mots près » au-delà de ce seuil
 SEUIL_JACCARD = 0.8
 MOTS_MIN_JACCARD = 4  # en dessous, deux titres courts se ressemblent trop facilement
+# R09 et R10 (ajustés le 30/11) : des titres identiques ou proches ne suffisent pas, l'extrait
+# doit lui aussi se ressembler. Mesuré sur 33 paires de titres proches : extraits à 0,35 au plus (rédactions
+# distinctes) ou à 1,0 (même article repris), rien entre les deux. Extrait trop court ou absent :
+# on retombe sur le titre seul, comme avant.
+SEUIL_EXTRAIT = 0.6
+MOTS_MIN_EXTRAIT = 5
 
 
 @dataclass(frozen=True)
@@ -126,6 +132,37 @@ REGLES: list[Regle] = [
 R09 = "R09_doublon_exact"
 R10 = "R10_doublon_approx"
 IDS = [r.id for r in REGLES] + [R09, R10]
+DOUBLONS = frozenset({R09, R10})
+
+# Poids d'une règle sur une source : rapport du matin, contrôle (alerte par mail), évaluation.
+# Au-delà, on va lire les articles bloqués avant de toucher au code.
+SEUIL_POIDS_SOURCE = 0.3
+MIN_ENTREES_SOURCE = 10  # sur une source plus petite, un pourcentage ne veut rien dire
+
+
+def regles_lourdes(par_source: dict, seuil: float = SEUIL_POIDS_SOURCE,
+                   minimum: int = MIN_ENTREES_SOURCE) -> list[dict]:
+    """Règles qui retirent plus de `seuil` des entrées d'une source (au moins `minimum` entrées).
+
+    `par_source` : {source: {"gardes": n, "rejetes": n, "regles": {règle: n}}}. Fonction pure.
+    Un doublon (R09, R10) est marqué : entre titres d'un même groupe de presse, c'est attendu.
+    """
+    lourdes = []
+    for source, s in par_source.items():
+        entres = s["gardes"] + s["rejetes"]
+        if entres < minimum:
+            continue
+        for regle, n in s["regles"].items():
+            if n / entres > seuil:
+                lourdes.append({"regle": regle, "source": source, "rejets": n, "entres": entres,
+                                "part": n / entres, "doublon": regle in DOUBLONS})
+    return sorted(lourdes, key=lambda x: (-x["part"], x["regle"], x["source"]))
+
+
+def part_max_hors_doublons(par_source: dict, minimum: int = MIN_ENTREES_SOURCE) -> dict | None:
+    """La règle de contenu (hors doublons) qui pèse le plus sur une source, même sous le seuil."""
+    toutes = regles_lourdes(par_source, seuil=0.0, minimum=minimum)
+    return next((x for x in toutes if not x["doublon"]), None)
 
 
 def mots(cle: str) -> frozenset[str]:
@@ -137,6 +174,17 @@ def jaccard(a: frozenset[str], b: frozenset[str]) -> float:
     if not a and not b:
         return 1.0
     return len(a & b) / len(a | b)
+
+
+def similitude_extrait(a: frozenset[str], b: frozenset[str]) -> float | None:
+    """Jaccard des extraits, ou None si l'un des deux est trop court pour comparer."""
+    if len(a) < MOTS_MIN_EXTRAIT or len(b) < MOTS_MIN_EXTRAIT:
+        return None
+    return jaccard(a, b)
+
+
+def mots_extrait(article: dict) -> frozenset[str]:
+    return mots(cle_titre(article.get("resume") or ""))
 
 
 def premiere_regle(article: dict, maintenant: datetime) -> tuple[str, str] | None:
@@ -152,18 +200,31 @@ def trier(
     articles: list[dict],
     cles_existantes: dict[str, str] | None = None,
     maintenant: datetime | None = None,
+    extraits_existants: dict[str, str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Sépare les articles normalisés en (gardés, rejetés). Fonction pure.
 
     `cles_existantes` : {cle_titre: source} des articles déjà propres (passages précédents),
     pour qu'une reprise arrivée plus tard soit aussi reconnue comme doublon.
+    `extraits_existants` : {cle_titre: extrait} des mêmes articles, pour que R09 et R10 comparent
+    aussi l'extrait (absent : on retombe sur le titre seul).
     Les articles sont traités du plus ancien au plus récent : l'original est gardé,
     les reprises sont rejetées. Chaque rejeté reçoit `regle` et `detail` ; une reprise (R09, R10)
     reçoit aussi `original`, la clé de titre de l'article gardé (sinon `None`).
     """
     maintenant = maintenant or datetime.now(timezone.utc)
     vus: dict[str, str] = dict(cles_existantes or {})
-    vus_mots = [(mots(c), c) for c in vus if len(mots(c)) >= MOTS_MIN_JACCARD]
+    extraits = extraits_existants or {}
+    # (mots du titre, clé de titre, mots de l'extrait) des originaux déjà gardés
+    vus_mots = [
+        (mots(c), c, mots(cle_titre(extraits.get(c, ""))))
+        for c in vus if len(mots(c)) >= MOTS_MIN_JACCARD
+    ]
+    # extraits des originaux gardés, par clé de titre : deux articles de même titre mais d'extraits
+    # différents (rédactions distinctes) ne sont pas un doublon
+    extraits_vus: dict[str, list[frozenset[str]]] = {
+        c: [mots(cle_titre(extraits.get(c, "")))] for c in vus
+    }
     gardes, rejetes = [], []
 
     for a in sorted(articles, key=lambda x: (x.get("publie_le") or "", x.get("id") or "")):
@@ -171,19 +232,34 @@ def trier(
         cle = a["cle_titre"]
         original = None  # cle_titre de l'article gardé dont celui-ci est la reprise
         if not motif and cle in vus:
-            motif = (R09, f"même titre que {vus[cle]}")
-            original = cle
+            me = mots_extrait(a)
+            sims = [similitude_extrait(me, e) for e in extraits_vus.get(cle, [])]
+            if not sims or any(x is None or x >= SEUIL_EXTRAIT for x in sims):
+                motif = (R09, f"même titre que {vus[cle]}")
+                original = cle
         if not motif and len(mots(cle)) >= MOTS_MIN_JACCARD:
-            m = mots(cle)
-            proche = max(vus_mots, key=lambda v: jaccard(m, v[0]), default=None)
-            if proche and (score := jaccard(m, proche[0])) >= SEUIL_JACCARD:
-                motif = (R10, f"Jaccard {score:.2f} avec un titre de {vus[proche[1]]}")
-                original = proche[1]
+            m, me = mots(cle), mots_extrait(a)
+            proches = sorted(
+                ((jaccard(m, v[0]), v) for v in vus_mots), key=lambda x: x[0], reverse=True
+            )
+            for score, v in proches:
+                if score < SEUIL_JACCARD:
+                    break
+                sim = similitude_extrait(me, v[2])
+                if sim is not None and sim < SEUIL_EXTRAIT:
+                    continue  # titre proche mais extrait différent : rédaction distincte
+                detail = f"Jaccard {score:.2f} avec un titre de {vus[v[1]]}"
+                if sim is not None:
+                    detail += f", extrait {sim:.2f}"
+                motif = (R10, detail)
+                original = v[1]
+                break
         if motif:
             rejetes.append({**a, "regle": motif[0], "detail": motif[1], "original": original})
             continue
         gardes.append(a)
         vus[cle] = a["source"]
+        extraits_vus.setdefault(cle, []).append(mots_extrait(a))
         if len(mots(cle)) >= MOTS_MIN_JACCARD:
-            vus_mots.append((mots(cle), cle))
+            vus_mots.append((mots(cle), cle, mots_extrait(a)))
     return gardes, rejetes

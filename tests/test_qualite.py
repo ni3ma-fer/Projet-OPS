@@ -14,6 +14,7 @@ from gazette.controles import (
 )
 from gazette.migrations import DOSSIER, lister
 from gazette.qualite import compter_reprises, ecrire_rapport, lire_brut, rendre_rapport
+from gazette.regles import regles_lourdes
 
 MAINTENANT = datetime(2026, 11, 30, 10, 0, tzinfo=timezone.utc)
 STATS = {
@@ -62,6 +63,47 @@ def test_controles_detectent_les_faits_faux():
     assert set(echecs) == {"aucune_date_future", "aucun_titre_vide", "taux_rejet_par_source",
                            "articles_propres_alimentee"}
     assert "Le Progrès 88%" in echecs["taux_rejet_par_source"].detail
+
+
+GROSSE = {
+    "Le Dauphiné Libéré": {"gardes": 12, "rejetes": 8,
+                           "regles": {"R05_rubrique": 6, "R09_doublon_exact": 2}},
+    "Le Progrès": {"gardes": 8, "rejetes": 12, "regles": {"R09_doublon_exact": 12}},
+}
+
+
+def test_une_regle_de_contenu_dominante_declenche_le_controle():
+    # R05 retire 30 % de 20 entrées : 6/20 = 0,30 n'est pas « plus de » ; 7/20 l'est
+    ok = {c.nom: c for c in evaluer(MESURES_OK, GROSSE)}
+    assert ok["poids_regle_par_source"].ok and ok["poids_regle_par_source"].valeur == 0.3
+    lourde = {**GROSSE, "Le Dauphiné Libéré": {"gardes": 12, "rejetes": 8,
+                                               "regles": {"R05_rubrique": 7, "R09_doublon_exact": 1}}}
+    echec = {c.nom: c for c in evaluer(MESURES_OK, lourde)}["poids_regle_par_source"]
+    assert not echec.ok and "R05_rubrique 35% de Le Dauphiné Libéré (7/20)" in echec.detail
+
+
+def test_les_doublons_ne_declenchent_pas_le_controle():
+    # Le Progrès : R09 retire 60 % de la source, mais c'est un doublon entre titres d'un groupe
+    assert {c.nom: c for c in evaluer(MESURES_OK, GROSSE)}["poids_regle_par_source"].ok
+
+
+def test_le_poids_ignore_les_petites_sources():
+    petite = {"Slate.fr": {"gardes": 1, "rejetes": 6, "regles": {"R05_rubrique": 6}}}  # 7 < 10
+    assert {c.nom: c for c in evaluer(MESURES_OK, petite)}["poids_regle_par_source"].ok
+
+
+def test_rapport_liste_les_regles_a_regarder_avec_des_exemples():
+    lourdes = regles_lourdes(GROSSE, seuil=0.25)
+    lourdes[0]["exemples"] = ["Insolite. La tarte | Thanksgiving"]
+    texte = rendre_rapport({**STATS, "lourdes": lourdes}, [])
+    assert "## Règles à regarder" in texte
+    assert "| `R09_doublon_exact` | Le Progrès | 12/20 | 60 % | doublon : attendu" in texte
+    assert "| `R05_rubrique` | Le Dauphiné Libéré | 6/20 | 30 % | règle de contenu" in texte
+    assert "Insolite. La tarte / Thanksgiving" in texte  # le | est neutralisé
+
+
+def test_rapport_sans_regle_lourde_le_dit():
+    assert "Aucune règle ne retire plus de 30 %" in rendre_rapport(STATS, [])
 
 
 def test_taux_de_rejet_ignore_les_petites_sources():

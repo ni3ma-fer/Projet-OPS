@@ -24,7 +24,10 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 
+from gazette.regles import SEUIL_POIDS_SOURCE, part_max_hors_doublons, regles_lourdes
+
 SEUIL_REJET = float(os.getenv("QUALITE_SEUIL_REJET", "0.8"))
+SEUIL_REGLE = float(os.getenv("QUALITE_SEUIL_REGLE", str(SEUIL_POIDS_SOURCE)))
 MIN_ENTRES_POUR_TAUX = 5  # une source avec 2 items et 2 rejets ne doit pas réveiller l'équipe
 TOLERANCE_FUTUR = timedelta(minutes=5)
 RAPPEL_ALERTE = timedelta(hours=6)  # même alerte : au plus une fois toutes les 6 h
@@ -60,7 +63,8 @@ def mesurer(conn, maintenant: datetime) -> dict:
 
 
 # ---- Évaluation (pure) ----
-def evaluer(mesures: dict, par_source: dict, seuil_rejet: float = SEUIL_REJET) -> list[Controle]:
+def evaluer(mesures: dict, par_source: dict, seuil_rejet: float = SEUIL_REJET,
+            seuil_regle: float = SEUIL_REGLE) -> list[Controle]:
     """Les faits du TD : aucune date future, aucun titre vide, taux de rejet ≤ seuil par source.
     Plus un garde-fou : la table propre a reçu des articles dans les dernières 24 h."""
     taux = {
@@ -70,6 +74,10 @@ def evaluer(mesures: dict, par_source: dict, seuil_rejet: float = SEUIL_REJET) -
     }
     fautives = {s: t for s, t in taux.items() if t > seuil_rejet}
     pire = max(taux.values(), default=0.0)
+    # Une règle de contenu qui domine une source est suspecte : on va lire ses articles. Les
+    # doublons (R09, R10) sont exclus : entre titres d'un même groupe, c'est attendu.
+    lourdes = [x for x in regles_lourdes(par_source, seuil_regle) if not x["doublon"]]
+    max_regle = part_max_hors_doublons(par_source)
     return [
         Controle("aucune_date_future", mesures["dates_futures"] == 0, mesures["dates_futures"], 0,
                  f"{mesures['dates_futures']} article(s) propre(s) daté(s) dans le futur"
@@ -79,6 +87,10 @@ def evaluer(mesures: dict, par_source: dict, seuil_rejet: float = SEUIL_REJET) -
         Controle("taux_rejet_par_source", not fautives, round(pire, 3), seuil_rejet,
                  ", ".join(f"{s} {t:.0%}" for s, t in sorted(fautives.items(), key=lambda x: -x[1]))
                  or None),
+        Controle("poids_regle_par_source", not lourdes,
+                 round(max_regle["part"], 3) if max_regle else 0.0, seuil_regle,
+                 ", ".join(f"{x['regle']} {x['part']:.0%} de {x['source']} ({x['rejets']}/{x['entres']})"
+                           for x in lourdes) or None),
         Controle("articles_propres_alimentee", mesures["gardes_24h"] > 0, mesures["gardes_24h"], 1,
                  None if mesures["gardes_24h"] else "aucun article propre depuis 24 h"),
     ]

@@ -106,7 +106,7 @@ La numérotation envisagée à l'étape 1 (R10/R11 pour les doublons) devient R0
 | 7 | `R04_format` | titre commençant par PODCAST, Photos, Diaporama, En images | contenu non textuel : l'extrait ne dit rien du sujet. **VIDÉO est gardé** (l'article porte un vrai sujet) | L'Indépendant, « PODCAST - Nos premières impressions sur GTA VI » |
 | 8 | `R05_rubrique` | rubriques People, Insolite, Horoscope, Jeux, 'O2 week-end, Actu télé ; surtitre `Insolite.` / `People.` | hors périmètre d'une gazette d'actualité. **Magazine Lifestyle n'est pas exclue** : elle contient « Heures creuses, prix du gaz, hausse du Smic » | Midi Libre, « Axelle Red chute en plein concert » (People) |
 | 9 | `R09_doublon_exact` | même `cle_titre` qu'un article déjà gardé (ce passage ou les 48 h précédentes) | une reprise ne doit pas compter six fois dans un thème | « Justice. Procès de Nicolas Sarkozy : le début de la fin » ×6 (EBRA) |
-| 10 | `R10_doublon_approx` | Jaccard sur les mots des clés ≥ 0,8 (titres d'au moins 4 mots) | dépêche reprise « à deux mots près » | HuffPost « Au Chili, 14 sportifs français arrêtés… » ≈ Libération (0,86) |
+| 10 | `R10_doublon_approx` | Jaccard sur les mots des clés ≥ 0,8 (titres d'au moins 4 mots) **et** extraits proches (Jaccard ≥ 0,6 ; sans extrait comparable, le titre seul décide) | dépêche reprise « à deux mots près » | HuffPost « Au Chili, 14 sportifs français arrêtés… » ≈ Libération (0,86) |
 
 **Quel doublon est gardé ?** Les articles sont traités du plus ancien au plus récent : l'original est
 gardé, les reprises sont rejetées avec, dans `rejets.detail`, la source de l'article gardé.
@@ -129,9 +129,10 @@ Ce ne sont pas des tests : ils vérifient des **faits sur les vraies données**.
 | `aucune_date_future` | articles propres datés après maintenant + 5 min | 0 |
 | `aucun_titre_vide` | articles propres au titre vide | 0 |
 | `taux_rejet_par_source` | rejetés / entrés du jour, pour chaque source d'au moins 5 items | ≤ 0,8 (`QUALITE_SEUIL_REJET`) |
+| `poids_regle_par_source` | part d'une source (au moins 10 entrées) retirée par une règle de contenu ; les doublons R09 et R10 sont exclus, car entre titres d'un même groupe c'est attendu | ≤ 0,3 (`QUALITE_SEUIL_REGLE`) |
 | `articles_propres_alimentee` | articles propres ajoutés depuis 24 h | ≥ 1 |
 
-- **Outil : assertions maison.** Quatre requêtes SQL et des seuils ne justifient pas d'ajouter Great
+- **Outil : assertions maison.** Quelques requêtes SQL et des seuils ne justifient pas d'ajouter Great
   Expectations ou Soda (dépendances lourdes) à l'image Airflow. À réévaluer si les contrôles se multiplient.
 - **Résultats :** table `controles` (historique par passage), métriques au format Prometheus dans
   `data/metriques/qualite.prom` (collectées au TD 8), ligne JSON `controles_qualite` dans les journaux.
@@ -144,6 +145,8 @@ Ce ne sont pas des tests : ils vérifient des **faits sur les vraies données**.
 - **Déclencher l'alerte pour de vrai :** `QUALITE_SEUIL_REJET=0.01` dans `.env` puis
   `docker compose up -d airflow` (un vrai fait devient faux), ou
   `docker exec gazette-airflow python -m gazette.controles --test-alerte`.
+
+**Quand `poids_regle_par_source` est en échec :** le mail nomme la règle et la source (« R05_rubrique 35 % de Le Dauphiné Libéré (7/20) »). On lit d'abord les exemples de la section « Règles à regarder » du rapport, **avant** de toucher au code : un fort pourcentage est un signal, pas un verdict. Si ce sont de vrais articles écartés à tort, on corrige la règle et on note l'ajustement dans le journal ; sinon on note pourquoi c'est normal.
 
 ## Rapport de qualité (étape 5)
 
@@ -223,6 +226,8 @@ python -m gazette.evaluation rapport       # poids + précision + diagnostic par
 | 30/11 | `R03_jeux` | le mot « concours » seul ne suffit plus, il faut un préfixe de titre | « remporte le concours Maestro Chef » est une information | 1 faux positif évité |
 | 30/11 | `R05_rubrique` | « Magazine Lifestyle » retirée des rubriques exclues | elle contient de l'actualité pratique | « Heures creuses, prix du gaz… » gardé |
 | 30/11 | `R06_titre_vide` | écarte aussi un titre resté en gabarit du CMS (`$content.`, `{{`, `${`) ; le contrôle `aucun_titre_vide` le compte aussi | lu dans les données du passage de 11 h 38 : « Vidéo. $content.TitleNoTags » (Le Républicain Lorrain) était entré dans `articles_propres` | l'item est rejeté ; celui déjà stocké fait échouer le contrôle, ce qui déclenche la première vraie alerte |
+| 30/11 | `R10_doublon_approx` | compare aussi l'extrait : deux titres proches ne suffisent plus, l'extrait doit avoir un Jaccard ≥ 0,6 (`SEUIL_EXTRAIT`) | sur 13 rejets R10 examinés dans le brut du 30/11, 4 étaient des articles distincts (extraits différents) : précision de 9 sur 13, soit 69 %. La condamnation de Rima Hassan est écrite par plusieurs rédactions (Ouest-France, L'Humanité, La Croix, HuffPost) dont les titres se ressemblent mais pas les extraits | sur 33 paires de titres proches, l'extrait vaut ≤ 0,35 (rédactions distinctes) ou 1,0 (même article repris), rien entre les deux. R10 passe de 14 à 2 rejets sur le brut ; les 4 faux positifs annotés sont gardés ; les 5 reprises EBRA sont désormais écartées par R09 |
+| 30/11 | `R09_doublon_exact` | compare aussi l'extrait : même titre ne suffit plus, l'extrait doit avoir un Jaccard ≥ 0,6 avec un original gardé (sans extrait comparable, le titre seul décide) | mesure sur 112 rejets R09 : 110 sont de vrais doublons (extraits ≥ 0,9), 2 sont des articles distincts sous un même titre (« Rima Hassan condamnée… », La Dépêche du Midi et Le Figaro contre Le Monde, extraits à 0,12 et 0,23) | précision R09 de 98 % à 100 % sur le brut du jour ; R09 passe de 112 à 110 rejets |
 
 ## À faire ensuite
 
