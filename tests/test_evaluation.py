@@ -85,6 +85,8 @@ def test_diagnostic():
     assert "TROP BLOQUANTE" in diagnostiquer(poids, mauvaise)
     lourde = {**poids, "sources_lourdes": {"Le Progrès": 0.4}}
     assert "pèse lourd sur Le Progrès 40%" in diagnostiquer(lourde, bonne)
+    peu_mais_certain = {"annotes": 8, "precision": 0.25, "faux": 6, "intervalle": (0.07, 0.59)}
+    assert "TROP BLOQUANTE" in diagnostiquer(poids, peu_mais_certain)
     assert "inactive" in diagnostiquer({**poids, "seule": 0, "effective": 0, "exclusive": 0}, None)
 
 

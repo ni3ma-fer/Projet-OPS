@@ -166,7 +166,14 @@ def diagnostiquer(poids: dict, precision: dict | None) -> str:
     if poids["sources_lourdes"]:
         lourdes = ", ".join(f"{s} {t:.0%}" for s, t in poids["sources_lourdes"].items())
         alertes.append(f"pèse lourd sur {lourdes}")
-    if precision is None or precision["annotes"] < MIN_ANNOTATIONS:
+    haut = (precision or {}).get("intervalle", (0.0, 1.0))[1]
+    if precision and precision["annotes"] and haut < PRECISION_MIN:
+        # même avec peu d'annotations, l'intervalle entier est sous le seuil : c'est certain
+        alertes.append(
+            f"TROP BLOQUANTE : précision {precision['precision']:.0%}, au mieux {haut:.0%} "
+            f"({precision['faux']} faux positif(s) sur {precision['annotes']})"
+        )
+    elif precision is None or precision["annotes"] < MIN_ANNOTATIONS:
         n = 0 if precision is None else precision["annotes"]
         if poids["seule"]:
             alertes.append(f"précision inconnue ({n} annotation(s), il en faut {MIN_ANNOTATIONS})")
