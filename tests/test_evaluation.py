@@ -140,3 +140,95 @@ def test_lire_relecture(tmp_path: Path) -> None:
                  "r1;a1;Libé;Titre;t;;\n", encoding="utf-8-sig")
     with pytest.raises(ValueError):
         lire_relecture(f)
+
+
+# --- grands thèmes (version 2.0.0) ----------------------------------------------------------
+
+BON_V2 = {**BON, "nb_grands_themes": 14, "plus_gros_grand_theme": 0.128, "part_divers": 0.032}
+
+
+def test_v2_grands_themes_acceptes() -> None:
+    r = evaluer_metriques(BON_V2, CFG, mediane_nb_themes=90)
+    assert r["verdict"] == "accepte"
+    assert "nb_grands_themes_min" in {s["nom"] for s in r["seuils"]}
+
+
+@pytest.mark.parametrize(
+    ("modif", "echec"),
+    [
+        ({"nb_grands_themes": 3}, "nb_grands_themes_min"),
+        ({"nb_grands_themes": 40}, "nb_grands_themes_max"),
+        ({"plus_gros_grand_theme": 0.6}, "plus_gros_grand_theme"),
+        ({"part_divers": 0.5}, "part_divers"),
+    ],
+)
+def test_v2_garde_fous_grands_themes(modif: dict, echec: str) -> None:
+    r = evaluer_metriques({**BON_V2, **modif}, CFG)
+    assert r["verdict"] == "recale"
+    assert echec in r["echecs"]
+
+
+def test_v1_sans_grands_themes_reste_evaluable() -> None:
+    # un retour arrière vers 1.x ne doit pas être recalé faute de grands thèmes
+    r = evaluer_metriques(BON, CFG)
+    assert r["verdict"] == "accepte"
+    assert "part_divers" not in {s["nom"] for s in r["seuils"]}
+
+
+def test_metriques_grands_themes() -> None:
+    from gazette.evaluation import metriques_grands_themes
+
+    themes = [
+        {"grand_theme": "Sport", "taille": 30},
+        {"grand_theme": "Sport", "taille": 10},
+        {"grand_theme": "Politique", "taille": 50},
+        {"grand_theme": "Divers", "taille": 10},
+    ]
+    m = metriques_grands_themes(themes)
+    assert m == {"nb_grands_themes": 3, "plus_gros_grand_theme": 0.5, "part_divers": 0.1}
+    assert metriques_grands_themes([{"taille": 5}]) == {}            # run v1.x
+
+
+def test_attribuer_grands_themes_et_divers() -> None:
+    np = pytest.importorskip("numpy")
+    from gazette.clustering import attribuer_grands_themes
+
+    protos = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    centres = {0: [0.9, 0.1, 0.0], 1: [0.1, 0.8, 0.1], 2: [0.0, 0.1, 1.0]}
+    r = attribuer_grands_themes(centres, ["Sport", "Politique"], protos, 0.3, "Divers")
+    assert r[0][0] == "Sport"
+    assert r[1][0] == "Politique"
+    assert r[2][0] == "Divers"          # loin des deux prototypes
+    assert r[2][1] < 0.3
+
+
+def test_regrouper_range_les_sujets_dans_les_grands_themes() -> None:
+    np = pytest.importorskip("numpy")
+    articles = [{"id": f"a{i}"} for i in range(9)]
+    vecteurs = np.vstack([np.tile([1.0, 0.0], (5, 1)), np.tile([0.0, 1.0], (4, 1))])
+
+    def faux_clusterer(textes, matrice, cfg):
+        return [0] * 5 + [1] * 4, [1.0] * 9, {0: ["coupe", "france"], 1: ["budget", "vote"]}
+
+    def faux_encodeur(phrases):
+        return [[1.0, 0.0] if "match" in p else [0.0, 1.0] for p in phrases]
+
+    cfg = {"grands_themes": {"seuil_divers": 0.3, "nom_divers": "Divers", "liste": [
+        {"nom": "Sport", "exemples": ["un match"]},
+        {"nom": "Politique", "exemples": ["le budget"]},
+    ]}}
+    res = regrouper(articles, vecteurs, [a["id"] for a in articles], cfg, faux_clusterer,
+                    faux_encodeur)
+    assert [t["grand_theme"] for t in res["themes"]] == ["Sport", "Politique"]
+    assert res["metriques"]["nb_grands_themes"] == 2
+    assert res["metriques"]["part_divers"] == 0.0
+
+
+def test_liste_des_grands_themes_dans_la_config() -> None:
+    from gazette.clustering import charger_config
+
+    cfg = charger_config(Path(__file__).parents[1] / "config" / "clustering.yaml")
+    noms = [g["nom"] for g in cfg["grands_themes"]["liste"]]
+    assert 12 <= len(noms) + 1 <= 15                    # + Divers
+    assert len(set(noms)) == len(noms)
+    assert all(g["exemples"] for g in cfg["grands_themes"]["liste"])

@@ -13,6 +13,12 @@ seuils:
   part_bruit_max: 0.35         # « pas 80 % de bruit » : on perd plus d'un article sur trois
   plus_gros_theme_max: 0.15    # « pas un seul thème géant » : part des articles du plus gros thème
   silhouette_min: 0.05         # séparation minimale des thèmes (cosinus, hors bruit)
+  # Grands thèmes (version 2.0.0+, ignorés pour un run qui n'en a pas) :
+  # « 12 à 15 thèmes » demandés ; la liste en compte 13 + Divers.
+  nb_grands_themes_min: 8      # moins : la journée n'est pas couverte (ou un thème avale tout)
+  nb_grands_themes_max: 16
+  plus_gros_grand_theme_max: 0.35   # 01/12 (v2.1.0) : Justice 16,2 % des articles rangés
+  part_divers_max: 0.20             # 01/12 (v2.1.0) : 2,9 % ; au-delà, la liste ne colle plus à l'actualité
 
 # Dérive : la presse change tous les jours, les métriques bougent.
 # Une alerte de dérive n'est pas bloquante seule. Si la même alerte revient
@@ -26,6 +32,8 @@ derive:
     silhouette_min: 0.15
     plus_gros_theme_max: 0.10
     variation_nb_themes_max: 0.50   # écart relatif à la médiane des jours précédents
+    part_divers_max: 0.10           # Divers qui grossit : un sujet nouveau sans grand thème
+    plus_gros_grand_theme_max: 0.25
 
 # Relecture humaine d'un échantillon d'articles du run en service.
 relecture:

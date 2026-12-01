@@ -5,7 +5,7 @@
 # Changer un paramètre = une PR qui incrémente `version` ; la CI l'évalue sur le jeu de la
 # veille, et après le merge le pipeline l'enregistre comme candidate puis la promeut si elle
 # passe les seuils de config/evaluation.yaml (voir docs/mlops.md).
-version: "1.1.0"
+version: "2.1.0"   # 2.0.0 : 13 grands thèmes + Divers ; 2.1.0 : élections étrangères -> International
 
 fenetre_heures: 24
 
@@ -33,3 +33,12 @@ vectorizer:
   min_df: 1
   top_n_words: 5
   stop_words_fichier: stopwords_fr.txt
+
+# 2.0.0 : les ~85 sujets sont rangés dans une liste fixe de grands thèmes (12 à 15 attendus).
+# Chaque sujet va dans le grand thème le plus proche ; trop loin de tous : « Divers ».
+# Seuil choisi sur le run du 01/12 : sous 0,30, les rapprochements étaient faux
+# (frère de Brigitte Macron -> Sport à 0,22, pandas de Beauval -> Culture à 0,20).
+grands_themes:
+  fichier: grands_themes.yaml
+  seuil_divers: 0.30
+  nom_divers: "Divers"

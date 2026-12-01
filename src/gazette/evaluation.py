@@ -56,7 +56,7 @@ def verifier_seuils(m: dict[str, Any], seuils: dict[str, Any]) -> list[dict[str,
             ok = valeur >= seuil if sens == "min" else valeur <= seuil
         return {"nom": nom, "valeur": valeur, "seuil": seuil, "sens": sens, "ok": ok}
 
-    return [
+    lignes = [
         ligne("nb_articles", m.get("nb_articles"), seuils["nb_articles_min"], "min"),
         ligne("nb_themes_min", m.get("nb_themes"), seuils["nb_themes_min"], "min"),
         ligne("nb_themes_max", m.get("nb_themes"), seuils["nb_themes_max"], "max"),
@@ -64,6 +64,19 @@ def verifier_seuils(m: dict[str, Any], seuils: dict[str, Any]) -> list[dict[str,
         ligne("plus_gros_theme", m.get("plus_gros_theme"), seuils["plus_gros_theme_max"], "max"),
         ligne("silhouette", m.get("silhouette"), seuils["silhouette_min"], "min"),
     ]
+    # Grands thèmes (version 2+) : seuils appliqués seulement aux runs qui en ont, pour qu'un
+    # retour arrière vers une version 1.x reste évaluable.
+    if m.get("nb_grands_themes") is not None:
+        lignes += [
+            ligne("nb_grands_themes_min", m["nb_grands_themes"],
+                  seuils["nb_grands_themes_min"], "min"),
+            ligne("nb_grands_themes_max", m["nb_grands_themes"],
+                  seuils["nb_grands_themes_max"], "max"),
+            ligne("plus_gros_grand_theme", m.get("plus_gros_grand_theme"),
+                  seuils["plus_gros_grand_theme_max"], "max"),
+            ligne("part_divers", m.get("part_divers"), seuils["part_divers_max"], "max"),
+        ]
+    return lignes
 
 
 def alertes_derive(
@@ -78,6 +91,11 @@ def alertes_derive(
     gros = m.get("plus_gros_theme")
     if gros is not None and gros > surveillance["plus_gros_theme_max"]:
         alertes.append("plus_gros_theme")
+    if m.get("part_divers") is not None and m["part_divers"] > surveillance["part_divers_max"]:
+        alertes.append("part_divers")
+    gros_gt = m.get("plus_gros_grand_theme")
+    if gros_gt is not None and gros_gt > surveillance["plus_gros_grand_theme_max"]:
+        alertes.append("plus_gros_grand_theme")
     if mediane_nb_themes and m.get("nb_themes") is not None:
         ecart = abs(m["nb_themes"] - mediane_nb_themes) / mediane_nb_themes
         if ecart > surveillance["variation_nb_themes_max"]:
@@ -125,7 +143,7 @@ def evaluer_metriques(
         "verdict": decider(echecs, persistantes),
         "metriques": {k: m.get(k) for k in (
             "nb_articles", "nb_themes", "taille_mediane", "part_bruit", "silhouette",
-            "plus_gros_theme")},
+            "plus_gros_theme", "nb_grands_themes", "plus_gros_grand_theme", "part_divers")},
         "seuils": seuils,
         "echecs": [s["nom"] for s in echecs],
         "derive": {
@@ -174,6 +192,22 @@ def contexte_derive(historique: list[dict[str, Any]], avant: date) -> tuple[floa
     return mediane, consecutifs
 
 
+def metriques_grands_themes(themes: list[dict[str, Any]], nom_divers: str = "Divers") -> dict:
+    """nb_grands_themes, plus_gros_grand_theme, part_divers ; vide si le run n'en a pas (v1.x)."""
+    par_gt: dict[str, int] = {}
+    for t in themes:
+        if t.get("grand_theme"):
+            par_gt[t["grand_theme"]] = par_gt.get(t["grand_theme"], 0) + t["taille"]
+    if not par_gt:
+        return {}
+    total = sum(par_gt.values())
+    return {
+        "nb_grands_themes": len(par_gt),
+        "plus_gros_grand_theme": round(max(par_gt.values()) / total, 4),
+        "part_divers": round(par_gt.get(nom_divers, 0) / total, 4),
+    }
+
+
 def evaluer_run(conn, run_id: str, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """Évalue un run tracé et enregistre le verdict sur sa ligne de runs_clustering."""
     cfg = cfg or charger_config_evaluation()
@@ -198,6 +232,7 @@ def evaluer_run(conn, run_id: str, cfg: dict[str, Any] | None = None) -> dict[st
         "part_bruit": part_bruit,
         "silhouette": silhouette,
         "plus_gros_theme": round(max(tailles) / nb_articles, 4) if tailles and nb_articles else None,
+        **metriques_grands_themes((artefacts or {}).get("themes", [])),
     }
     historique = historique_jours(conn, execute_le, int(cfg["derive"]["historique_jours"]))
     mediane, consecutifs = contexte_derive(historique, execute_le.date())
@@ -231,16 +266,26 @@ def resume_texte(resultat: dict[str, Any]) -> str:
 # --- CI : évaluer une PR sur le jeu de la veille --------------------------------------------
 
 
+def _git_show(base: str, chemin: str) -> str:
+    return subprocess.run(
+        ["git", "show", f"{base}:{chemin}"],
+        capture_output=True, text=True, check=True, encoding="utf-8",
+    ).stdout
+
+
 def lire_version_base(base: str) -> dict[str, Any] | None:
-    """config/clustering.yaml tel qu'il est sur la branche cible de la PR (None si absent)."""
+    """Config effective (fichiers référencés compris) sur la branche cible de la PR.
+
+    Comparer les configs effectives fait qu'une modification de config/grands_themes.yaml ou
+    de la liste de mots vides compte comme un changement de paramètres. None si absente.
+    """
+    from gazette.clustering import completer_config
+
     try:
-        texte = subprocess.run(
-            ["git", "show", f"{base}:config/clustering.yaml"],
-            capture_output=True, text=True, check=True, encoding="utf-8",
-        ).stdout
+        cfg = yaml.safe_load(_git_show(base, "config/clustering.yaml"))
+        return completer_config(cfg, lambda nom: _git_show(base, f"config/{nom}"))
     except (subprocess.CalledProcessError, FileNotFoundError):
         return None
-    return yaml.safe_load(texte)
 
 
 def verifier_version(cfg: dict[str, Any], cfg_base: dict[str, Any] | None) -> str | None:
@@ -273,11 +318,7 @@ def commande_ci(base: str | None, jeu: str | None) -> int:
     sortie = ["## Évaluation du modèle sur le jeu de la veille", ""]
     code = 0
 
-    erreur_version = verifier_version(
-        yaml.safe_load(Path(os.getenv("CLUSTERING_CONFIG") or "config/clustering.yaml")
-                       .read_text(encoding="utf-8")),
-        lire_version_base(base) if base else None,
-    )
+    erreur_version = verifier_version(cfg, lire_version_base(base) if base else None)
     if erreur_version:
         sortie.append(f"❌ {erreur_version}")
         code = 1
@@ -305,6 +346,15 @@ def commande_ci(base: str | None, jeu: str | None) -> int:
         # pas d'historique en CI : seuls les garde-fous comptent
         resultat = evaluer_metriques(m, cfg_eval)
         sortie += ["", "```", resume_texte(resultat), "```"]
+        par_gt: dict[str, list] = {}
+        for t in res["themes"]:
+            if t.get("grand_theme"):
+                par_gt.setdefault(t["grand_theme"], []).append(t["taille"])
+        if par_gt:
+            sortie += ["", "| Grand thème | Sujets | Articles |", "|---|---:|---:|"]
+            for nom, tailles in sorted(par_gt.items(), key=lambda x: -sum(x[1])):
+                sortie.append(f"| {nom} | {len(tailles)} | {sum(tailles)} |")
+            sortie.append("")
         if resultat["verdict"] == "recale":
             sortie.append("❌ recalé : cette version ne passera pas en production")
             code = 1
