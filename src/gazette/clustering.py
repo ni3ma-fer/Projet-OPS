@@ -191,19 +191,72 @@ def executer_bertopic(
     return labels, probas, mots_par_topic
 
 
+def regrouper(
+    articles: list[dict[str, Any]],
+    matrice: Any,
+    textes: list[str],
+    config: dict[str, Any],
+    clusterer_fn: Any = None,
+) -> dict[str, Any]:
+    """Regroupe des vecteurs deja calcules : labels, metriques, themes nommes, affectations.
+
+    Sans base ni modele d'embedding : la CI l'appelle sur le jeu de reference (vecteurs
+    seuls, les identifiants servant de textes), le pipeline sur les articles de la fenetre.
+    """
+    if len(articles) < 5:
+        labels = [-1] * len(articles)
+        probas = [0.0] * len(articles)
+        mots_par_topic: dict[int, list[str]] = {}
+    else:
+        fn = clusterer_fn or executer_bertopic
+        labels, probas, mots_par_topic = fn(textes, matrice, config)
+
+    metriques = calculer_metriques(matrice, labels)
+
+    tailles: dict[int, int] = {}
+    affectations = []
+    for art, lbl, prob in zip(articles, labels, probas, strict=True):
+        if lbl != -1:
+            tailles[lbl] = tailles.get(lbl, 0) + 1
+            affectations.append({"article_id": art["id"], "topic_num": lbl, "probabilite": prob})
+
+    themes = []
+    for topic_num in sorted(tailles):
+        mots = mots_par_topic.get(topic_num) or [f"theme_{topic_num}"]
+        themes.append(
+            {
+                "topic_num": topic_num,
+                "nom": " / ".join(mots[:3]),
+                "mots_cles": mots,
+                "taille": tailles[topic_num],
+            }
+        )
+    metriques["plus_gros_theme"] = (
+        round(max(tailles.values()) / len(articles), 4) if tailles and articles else None
+    )
+    return {"metriques": metriques, "themes": themes, "affectations": affectations}
+
+
 def regrouper_et_tracer(
     conn: Connection,
     config: dict[str, Any] | None = None,
     maintenant: datetime | None = None,
     encodeur: EncodeurFn | None = None,
     clusterer_fn: Any = None,
+    version: str | None = None,
 ) -> dict[str, Any]:
-    """Pipeline complet TD 5 : fenetre 24h -> embeddings -> clustering -> persistance + run."""
+    """Fenetre 24 h -> embeddings -> regroupement -> run trace dans runs_clustering.
+
+    Les themes et les affectations sont gardes dans les artefacts du run ; ils ne sont
+    copies dans `themes` / `articles_themes` qu'apres l'evaluation (`publier_themes`) :
+    un run recale ne touche pas aux themes en base (TD 6).
+    """
     import numpy as np
 
     cfg = config or charger_config()
+    version = version or str(cfg.get("version", "inconnue"))
     now = maintenant or datetime.now(timezone.utc)
-    run_id = f"cluster_{now.strftime('%Y%m%dT%H%M%SZ')}"
+    run_id = f"cluster_{now.strftime('%Y%m%dT%H%M%SZ')}_v{version}"
 
     articles, debut, fin = charger_articles_fenetre(
         conn, now, fenetre_heures=int(cfg.get("fenetre_heures", 24))
@@ -216,42 +269,19 @@ def regrouper_et_tracer(
         conn, articles, modele=modele_embed, encodeur=encodeur, batch_size=batch_size
     )
 
-    if len(articles) < 5:
-        labels = [-1] * len(articles)
-        probas = [0.0] * len(articles)
-        mots_par_topic: dict[int, list[str]] = {}
-        matrice = np.zeros((len(articles), 1))
-    else:
-        textes = [texte_article(a) for a in articles]
+    if articles:
         matrice = np.array([vecs_dict[a["id"]] for a in articles], dtype=np.float32)
-        fn = clusterer_fn or executer_bertopic
-        labels, probas, mots_par_topic = fn(textes, matrice, cfg)
-
-    metriques = calculer_metriques(matrice, labels)
-
-    # Construction des themes nommes (hors bruit -1)
-    articles_par_topic: dict[int, list[tuple[dict[str, Any], float]]] = {}
-    for art, lbl, prob in zip(articles, labels, probas, strict=True):
-        if lbl != -1:
-            articles_par_topic.setdefault(lbl, []).append((art, prob))
-
-    themes_artefacts = []
-    for topic_num in sorted(articles_par_topic.keys()):
-        mots = mots_par_topic.get(topic_num) or [f"theme_{topic_num}"]
-        nom = " / ".join(mots[:3])
-        taille = len(articles_par_topic[topic_num])
-        themes_artefacts.append(
-            {
-                "topic_num": topic_num,
-                "nom": nom,
-                "mots_cles": mots,
-                "taille": taille,
-            }
-        )
+    else:
+        matrice = np.zeros((0, 1))
+    resultat = regrouper(
+        articles, matrice, [texte_article(a) for a in articles], cfg, clusterer_fn
+    )
+    metriques = resultat["metriques"]
 
     artefacts = {
         "embeddings": stats_embed,
-        "themes": themes_artefacts,
+        "themes": resultat["themes"],
+        "affectations": resultat["affectations"],
     }
 
     with conn.transaction(), conn.cursor() as cur:
@@ -260,9 +290,9 @@ def regrouper_et_tracer(
             INSERT INTO runs_clustering (
                 run_id, execute_le, fenetre_debut, fenetre_fin, nb_articles, hash_entree,
                 modele_embed, version_embed, algorithme, parametres,
-                nb_themes, taille_mediane, part_bruit, silhouette, artefacts
+                nb_themes, taille_mediane, part_bruit, silhouette, artefacts, version_modele
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 run_id,
@@ -280,10 +310,37 @@ def regrouper_et_tracer(
                 metriques["part_bruit"],
                 metriques["silhouette"],
                 Json(artefacts),
+                version,
             ),
         )
 
-        for th in themes_artefacts:
+    return {
+        "run_id": run_id,
+        "version": version,
+        "nb_articles": len(articles),
+        "hash_entree": hash_entree,
+        "embeddings": stats_embed,
+        **metriques,
+        "themes": resultat["themes"],
+    }
+
+
+def publier_themes(conn: Connection, run_id: str) -> int:
+    """Copie les themes et affectations d'un run (artefacts) dans themes / articles_themes.
+
+    Idempotent : un run deja publie n'est pas reecrit. Renvoie le nombre de themes publies.
+    """
+    with conn.transaction(), conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM themes WHERE run_id = %s LIMIT 1", (run_id,))
+        if cur.fetchone():
+            return 0
+        cur.execute("SELECT artefacts FROM runs_clustering WHERE run_id = %s", (run_id,))
+        ligne = cur.fetchone()
+        if ligne is None:
+            raise ValueError(f"run inconnu : {run_id}")
+        artefacts = ligne[0] or {}
+        ids_theme: dict[int, int] = {}
+        for th in artefacts.get("themes", []):
             cur.execute(
                 """
                 INSERT INTO themes (run_id, topic_num, nom, mots_cles, taille)
@@ -292,34 +349,29 @@ def regrouper_et_tracer(
                 """,
                 (run_id, th["topic_num"], th["nom"], th["mots_cles"], th["taille"]),
             )
-            theme_id = cur.fetchone()[0]
-            for art, prob in articles_par_topic[th["topic_num"]]:
-                cur.execute(
-                    """
-                    INSERT INTO articles_themes (article_id, theme_id, run_id, probabilite)
-                    VALUES (%s, %s, %s, %s)
-                    """,
-                    (art["id"], theme_id, run_id, prob),
-                )
-
-    return {
-        "run_id": run_id,
-        "nb_articles": len(articles),
-        "hash_entree": hash_entree,
-        "embeddings": stats_embed,
-        **metriques,
-        "themes": themes_artefacts,
-    }
+            ids_theme[th["topic_num"]] = cur.fetchone()[0]
+        for aff in artefacts.get("affectations", []):
+            cur.execute(
+                """
+                INSERT INTO articles_themes (article_id, theme_id, run_id, probabilite)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (aff["article_id"], ids_theme[aff["topic_num"]], run_id, aff["probabilite"]),
+            )
+    return len(ids_theme)
 
 
 def main() -> None:
+    """Un cycle complet a la main : regroupement, evaluation, promotion, publication."""
+    from gazette.cycle import executer_cycle
     from gazette.db import connexion
     from gazette.migrations import appliquer
 
-    with connexion() as conn:
+    with connexion(autocommit=True) as conn:
         appliquer(conn)
-        bilan = regrouper_et_tracer(conn)
-    print(json.dumps(bilan, ensure_ascii=False, indent=2))
+    with connexion() as conn:
+        bilan = executer_cycle(conn)
+    print(json.dumps(bilan, ensure_ascii=False, indent=2, default=str))
 
 
 if __name__ == "__main__":
