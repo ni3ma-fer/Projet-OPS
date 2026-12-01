@@ -5,7 +5,9 @@
 ## Ce que fait le modèle
 
 Chaque passage du pipeline (toutes les 30 min), il range les articles propres des dernières
-24 h **par sujet d'actualité** et nomme chaque sujet par ses mots-clés. La gazette du TD 7 se
+24 h **par sujet d'actualité** et nomme chaque sujet par ses mots-clés. Depuis la version 2,
+les ~85 sujets sont rangés dans **14 grands thèmes** (13 d'une liste fixe + « Divers ») :
+la gazette se lit grand thème → sujets → articles (voir `docs/mlops.md`, section 8). La gazette du TD 7 se
 construit à partir de ces thèmes.
 
 Le modèle ne résume pas les articles, ne génère pas de texte et ne classe pas les articles dans
@@ -17,6 +19,7 @@ des rubriques fixées à l'avance : les thèmes sont découverts chaque jour à 
 | Réduire les dimensions | UMAP, distance cosinus, graine 42 | `umap.*` |
 | Regrouper | HDBSCAN : trouve le nombre de thèmes, accepte le bruit | `hdbscan.*` |
 | Nommer | c-TF-IDF (BERTopic) avec mots vides français | `vectorizer.*` |
+| Ranger dans un grand thème (v2) | sujet → grand thème le plus proche d'une liste fixe de 13, « Divers » sous 0,30 | `grands_themes.*`, `config/grands_themes.yaml` |
 
 Pas d'entraînement ni de fine-tuning : le modèle d'embedding est pré-entraîné. Ce qui change
 d'une version à l'autre, ce sont les paramètres du regroupement et du nommage.
@@ -43,6 +46,9 @@ s'appuie donc sur des métriques internes, des garde-fous et une relecture humai
 | `plus_gros_theme` | part des articles du plus gros thème | ≤ 15 % | ≤ 10 % | 6,8 % |
 | `silhouette` | séparation des thèmes (cosinus, hors bruit) | ≥ 0,05 | ≥ 0,15 | 0,187 |
 | `nb_articles` | taille de l'entrée | ≥ 50 | — | 1 075 |
+| `nb_grands_themes` (v2) | grands thèmes non vides | 8 à 16 | — | 14 (01/12) |
+| `plus_gros_grand_theme` (v2) | part du plus gros grand thème | ≤ 35 % | ≤ 25 % | 16,2 % (01/12) |
+| `part_divers` (v2) | sujets loin de tous les grands thèmes | ≤ 20 % | ≤ 10 % | 2,9 % (01/12) |
 | relecture humaine | sur 10 articles tirés au hasard, combien sont dans le bon thème | ≥ 70 % (demande une revue) | — | voir `relectures` |
 
 Les seuils sont dans `config/evaluation.yaml`. Le verdict de chaque run est enregistré dans
@@ -68,6 +74,9 @@ Elles viennent de la relecture du 30/11 (`docs/mlops.md`, section 4) :
 * **Une seule langue utile (français)**, des titres courts : un extrait vide affaiblit le vecteur.
 * **Le jeu de la CI vieillit** : il ne représente qu'une journée. Il faut le régénérer dans la PR
   si le modèle d'embedding change, ou s'il a plus de 7 jours.
+
+* **Grands thèmes (v2)** : un sujet mélangé hérite d'un seul grand thème ; un sujet vraiment
+  nouveau tombe dans « Divers » ; les phrases d'exemple doivent rester génériques.
 
 ## Cycle de vie et responsabilités
 

@@ -232,3 +232,73 @@ les deux runs du même instant : 85 thèmes, même bruit, même silhouette.
 * Pendant le cycle où une candidate existe, deux runs tournent (environ 2 × 30 s).
 * « Le merge promeut » suppose que le fichier mergé arrive dans le conteneur : en local, via le
   volume `./config` ; sur l'infra fournie, au prochain déploiement.
+
+## 8. Des sujets aux grands thèmes (version 2, retour du professeur)
+
+**Le constat :** 84 thèmes, c'est trop pour une édition. Le professeur demande environ 12 à 15
+thèmes, sous forme de liste.
+
+**Ce qu'on garde, ce qu'on ajoute :** le regroupement BERTopic continue de trouver ~85
+**sujets** (une histoire précise : « le procès Sarkozy », « la Coupe de France »). On ajoute un
+niveau au-dessus : chaque sujet est rangé dans un **grand thème** d'une liste fixe de 13
+(`config/grands_themes.yaml`) + « Divers ». La gazette du TD 7 aura donc : grand thème → ses
+sujets → leurs articles.
+
+### Comment un sujet trouve son grand thème
+
+1. Chaque grand thème est décrit par 3 à 5 phrases d'exemple génériques
+   (« Le procès devant le tribunal, la cour d'assises a condamné… »).
+2. Le modèle d'embedding (le même que pour les articles) transforme ces phrases en vecteurs ;
+   leur moyenne est le **prototype** du grand thème.
+3. Le **centre** d'un sujet est la moyenne des vecteurs de ses articles.
+4. Le sujet va dans le grand thème dont le prototype est le plus proche (similarité cosinus).
+   Si aucun ne dépasse **0,30**, il va dans « Divers ».
+
+### Pourquoi cette méthode (comparatif du 01/12, 81 sujets, 846 articles)
+
+| Méthode | Résultat | Verdict |
+|---|---|---|
+| A. Fusion automatique des sujets proches (agglomératif, k = 14) | un fourre-tout de 166 articles (Noël + grève + Marion Wagon + retraités), 4 groupes de 4 à 6 articles, noms illisibles | écartée |
+| B. `nr_topics=15` de BERTopic | même principe que A (fusion par similarité), mêmes défauts | écartée |
+| C. Liste fixe, sujet → grand thème le plus proche | 14 grands thèmes lisibles, de 7 à 127 articles, mêmes noms chaque jour | **retenue** |
+| C bis. Vote des articles au lieu du centre du sujet | 9 sujets sur 81 changent, pas mieux (le frère de Brigitte Macron part en Sport) | écartée |
+
+La liste fixe a deux avantages pour une gazette : les **noms sont lisibles** (« Justice »,
+« Sport ») au lieu de mots-clés, et ce sont **les mêmes chaque jour**, donc un lecteur s'y
+retrouve. Elle a une limite : un sujet vraiment nouveau tombe dans « Divers ». C'est surveillé
+(seuil `part_divers` et alerte de dérive).
+
+### Seuils ajoutés (`config/evaluation.yaml`)
+
+| Seuil | Valeur | 01/12 |
+|---|---|---|
+| nombre de grands thèmes | 8 à 16 | 14 |
+| plus gros grand thème | ≤ 35 % des articles rangés | 16,2 % (Justice) |
+| part de « Divers » | ≤ 20 % (surveillance : 10 %) | 2,9 % |
+
+Ils ne s'appliquent qu'aux runs qui ont des grands thèmes : un retour arrière vers une
+version 1.x reste évaluable.
+
+### Passage par le circuit de promotion (01/12, après-midi)
+
+| Version | Changement | CI (jeu du 30/11) | Pipeline |
+|---|---|---|---|
+| 2.0.0 | grands thèmes | `ACCEPTE`, 14 grands thèmes | promue ; **erreur vue à la lecture** : les législatives espagnoles en « Politique » |
+| 2.1.0 | exemples d'élections étrangères dans « International » | `ACCEPTE`, International 108 / Politique 85 | **promue**, l'Espagne passe en International |
+
+C'est le cycle attendu : on lit les thèmes, on repère ce qui est absurde, on corrige par une
+nouvelle version, le circuit l'évalue et la promeut.
+
+### Voir la liste du jour
+
+```sql
+SELECT grand_theme, nb_sujets, nb_articles, sujets FROM grands_themes_du_jour;
+```
+
+### Limites connues
+
+* Un sujet mélangé hérite d'un seul grand thème (ex. `teddy / riner / judoka` rangé en
+  International parce que le sujet mêle Teddy Riner et l'Ukraine) : l'erreur vient du sujet.
+* Les phrases d'exemple influencent le rangement : elles doivent rester génériques, sinon la
+  liste colle à une seule journée. Les modifier = une nouvelle version.
+* Le seuil « Divers » (0,30) a été choisi sur une seule journée.
