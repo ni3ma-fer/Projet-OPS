@@ -1,11 +1,11 @@
-# Configuration du regroupement thématique (TD 5)
+# Configuration du regroupement thématique (TD 5 / TD 6)
 #
 # Ce fichier décrit la version PROPOSÉE du modèle. La version EN SERVICE est celle que le
 # registre (table versions_modele) marque `production` : le pipeline lit ses paramètres là.
 # Changer un paramètre = une PR qui incrémente `version` ; la CI l'évalue sur le jeu de la
 # veille, et après le merge le pipeline l'enregistre comme candidate puis la promeut si elle
 # passe les seuils de config/evaluation.yaml (voir docs/mlops.md).
-version: "2.1.0"   # 2.0.0 : 13 grands thèmes + Divers ; 2.1.0 : élections étrangères -> International
+version: "3.1.0"   # 3.1.0 : clustering pur BERTopic plafonné à 15 thèmes maximum (nr_topics: 15)
 
 fenetre_heures: 24
 
@@ -16,29 +16,23 @@ embeddings:
 algorithme: "bertopic"
 
 umap:
-  n_neighbors: 10
+  n_neighbors: 15
   n_components: 5
   min_dist: 0.0
   metric: "cosine"
   random_state: 42
 
 hdbscan:
-  min_cluster_size: 4
-  min_samples: 2
+  min_cluster_size: 12
+  min_samples: 4
   metric: "euclidean"
   cluster_selection_method: "eom"
+
+bertopic:
+  nr_topics: 15
 
 vectorizer:
   ngram_range: [1, 1]   # 1.1.0 : plus de bigrammes, ils doublaient les noms (« marion / marion wagon / wagon »)
   min_df: 1
   top_n_words: 5
   stop_words_fichier: stopwords_fr.txt
-
-# 2.0.0 : les ~85 sujets sont rangés dans une liste fixe de grands thèmes (12 à 15 attendus).
-# Chaque sujet va dans le grand thème le plus proche ; trop loin de tous : « Divers ».
-# Seuil choisi sur le run du 01/12 : sous 0,30, les rapprochements étaient faux
-# (frère de Brigitte Macron -> Sport à 0,22, pandas de Beauval -> Culture à 0,20).
-grands_themes:
-  fichier: grands_themes.yaml
-  seuil_divers: 0.30
-  nom_divers: "Divers"

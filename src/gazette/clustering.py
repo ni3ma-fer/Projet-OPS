@@ -1,4 +1,4 @@
-"""Regroupement thematique (BERTopic) et tracabilite des runs MLOps (TD 5)."""
+"""Regroupement thematique (BERTopic) et tracabilite des runs MLOps (TD 5 / TD 6)."""
 
 from __future__ import annotations
 
@@ -38,8 +38,7 @@ def charger_config(chemin: Path | str | None = None) -> dict[str, Any]:
 def completer_config(cfg: dict[str, Any], lire: Any) -> dict[str, Any]:
     """Injecte dans la config le contenu des fichiers qu'elle reference (`lire(nom) -> texte`).
 
-    * `vectorizer.stop_words_fichier` -> `vectorizer.stop_words` (un mot par ligne) ;
-    * `grands_themes.fichier` -> `grands_themes.liste` (noms et phrases d'exemple).
+    * `vectorizer.stop_words_fichier` -> `vectorizer.stop_words` (un mot par ligne).
     Le contenu fait ainsi partie des parametres : il est trace avec le run et versionne
     dans le registre (le modifier change l'empreinte de la version).
     """
@@ -49,41 +48,7 @@ def completer_config(cfg: dict[str, Any], lire: Any) -> dict[str, Any]:
         cfg["vectorizer"]["stop_words"] = [
             ligne.strip() for ligne in lignes if ligne.strip() and not ligne.startswith("#")
         ]
-    fichier_gt = (cfg.get("grands_themes") or {}).get("fichier")
-    if fichier_gt:
-        cfg["grands_themes"]["liste"] = yaml.safe_load(lire(fichier_gt))
     return cfg
-
-
-def prototypes_grands_themes(liste: list[dict[str, Any]], encodeur: Any) -> tuple[list[str], Any]:
-    """Un vecteur par grand theme : moyenne normalisee des vecteurs de ses phrases d'exemple."""
-    import numpy as np
-
-    noms, protos = [], []
-    for gt in liste:
-        v = np.asarray(encodeur(gt["exemples"]), dtype=np.float32)
-        v = v / np.linalg.norm(v, axis=1, keepdims=True)
-        m = v.mean(axis=0)
-        noms.append(gt["nom"])
-        protos.append(m / np.linalg.norm(m))
-    return noms, np.vstack(protos)
-
-
-def attribuer_grands_themes(
-    centres: dict[int, Any], noms: list[str], protos: Any, seuil: float, nom_divers: str
-) -> dict[int, tuple[str, float]]:
-    """Chaque sujet -> (grand theme le plus proche, similarite cosinus) ; Divers sous le seuil."""
-    import numpy as np
-
-    resultat = {}
-    for topic, centre in centres.items():
-        c = np.asarray(centre, dtype=np.float32)
-        c = c / (np.linalg.norm(c) or 1.0)
-        sims = protos @ c
-        i = int(sims.argmax())
-        sim = round(float(sims[i]), 4)
-        resultat[topic] = (noms[i] if sim >= seuil else nom_divers, sim)
-    return resultat
 
 
 def charger_articles_fenetre(
@@ -180,6 +145,7 @@ def executer_bertopic(
     umap_cfg = config["umap"]
     hdb_cfg = config["hdbscan"]
     vec_cfg = config["vectorizer"]
+    nr_topics = (config.get("bertopic") or {}).get("nr_topics", "auto")
 
     n_docs = len(textes)
     # Garde-fou si petit volume : n_neighbors doit rester < n_docs
@@ -203,7 +169,7 @@ def executer_bertopic(
     # Mots vides francais lus dans config/clustering.yaml (vectorizer.stop_words)
     vectorizer_model = CountVectorizer(
         ngram_range=tuple(vec_cfg["ngram_range"]),
-        min_df=int(vec_cfg["min_df"]),
+        min_df=min(int(vec_cfg["min_df"]), max(1, n_docs // 5)),
         stop_words=vec_cfg.get("stop_words") or None,
     )
 
@@ -216,6 +182,7 @@ def executer_bertopic(
         hdbscan_model=hdbscan_model,
         vectorizer_model=vectorizer_model,
         top_n_words=int(vec_cfg["top_n_words"]),
+        nr_topics=nr_topics,
         calculate_probabilities=False,
         verbose=False,
     )
@@ -244,9 +211,6 @@ def regrouper(
     encodeur: Any = None,
 ) -> dict[str, Any]:
     """Regroupe des vecteurs deja calcules : labels, metriques, themes nommes, affectations.
-
-    Si la config a des `grands_themes` (version 2), chaque sujet est range dans un grand
-    theme ; `encodeur` sert a vectoriser leurs phrases d'exemple (meme modele que les articles).
 
     Sans base ni modele d'embedding : la CI l'appelle sur le jeu de reference (vecteurs
     seuls, les identifiants servant de textes), le pipeline sur les articles de la fenetre.
@@ -283,33 +247,6 @@ def regrouper(
         round(max(tailles.values()) / len(articles), 4) if tailles and articles else None
     )
 
-    gt_cfg = config.get("grands_themes") or {}
-    if gt_cfg.get("liste") and themes:
-        import numpy as np
-
-        if encodeur is None:
-            from gazette.embeddings import charger_encodeur_st
-
-            encodeur, _ = charger_encodeur_st(config["embeddings"]["modele"])
-        noms, protos = prototypes_grands_themes(gt_cfg["liste"], encodeur)
-        vecs = np.asarray(matrice, dtype=np.float32)
-        centres = {
-            t["topic_num"]: vecs[[i for i, lbl in enumerate(labels) if lbl == t["topic_num"]]]
-            .mean(axis=0)
-            for t in themes
-        }
-        nom_divers = gt_cfg.get("nom_divers", "Divers")
-        attribution = attribuer_grands_themes(
-            centres, noms, protos, float(gt_cfg.get("seuil_divers", 0.3)), nom_divers
-        )
-        par_gt: dict[str, int] = {}
-        for t in themes:
-            t["grand_theme"], t["similarite_grand_theme"] = attribution[t["topic_num"]]
-            par_gt[t["grand_theme"]] = par_gt.get(t["grand_theme"], 0) + t["taille"]
-        ranges = sum(par_gt.values())
-        metriques["nb_grands_themes"] = len(par_gt)
-        metriques["plus_gros_grand_theme"] = round(max(par_gt.values()) / ranges, 4)
-        metriques["part_divers"] = round(par_gt.get(nom_divers, 0) / ranges, 4)
     return {"metriques": metriques, "themes": themes, "affectations": affectations}
 
 
@@ -424,8 +361,15 @@ def publier_themes(conn: Connection, run_id: str) -> int:
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
-                (run_id, th["topic_num"], th["nom"], th["mots_cles"], th["taille"],
-                 th.get("grand_theme"), th.get("similarite_grand_theme")),
+                (
+                    run_id,
+                    th["topic_num"],
+                    th["nom"],
+                    th["mots_cles"],
+                    th["taille"],
+                    th.get("grand_theme"),
+                    th.get("similarite_grand_theme"),
+                ),
             )
             ids_theme[th["topic_num"]] = cur.fetchone()[0]
         for aff in artefacts.get("affectations", []):

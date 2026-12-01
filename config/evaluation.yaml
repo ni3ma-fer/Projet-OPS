@@ -4,21 +4,14 @@
 
 # Garde-fous bloquants : un seul seuil franchi et le run est « recalé ».
 # Un run recalé est tracé mais ne touche pas aux thèmes en base.
-# Calibrés sur les runs du 30/11 : 89 à 99 thèmes, 13 à 17 % de bruit, silhouette
-# 0,16 à 0,19, plus gros thème 6,8 % des articles.
+# Calibrés sur le clustering pur BERTopic (v3.1.0, min_cluster_size=12, nr_topics=15).
 seuils:
   nb_articles_min: 50          # en dessous, la journée est trop maigre pour juger
-  nb_themes_min: 10            # moins : on fusionne des sujets sans rapport
-  nb_themes_max: 250           # plus : poussière de thèmes de 2-3 articles
+  nb_themes_min: 5             # moins : on fusionne des sujets sans rapport
+  nb_themes_max: 15            # plafond strict : jamais plus de 15 thèmes publiés
   part_bruit_max: 0.35         # « pas 80 % de bruit » : on perd plus d'un article sur trois
-  plus_gros_theme_max: 0.15    # « pas un seul thème géant » : part des articles du plus gros thème
+  plus_gros_theme_max: 0.25    # « pas un seul thème géant » : part des articles du plus gros thème
   silhouette_min: 0.05         # séparation minimale des thèmes (cosinus, hors bruit)
-  # Grands thèmes (version 2.0.0+, ignorés pour un run qui n'en a pas) :
-  # « 12 à 15 thèmes » demandés ; la liste en compte 13 + Divers.
-  nb_grands_themes_min: 8      # moins : la journée n'est pas couverte (ou un thème avale tout)
-  nb_grands_themes_max: 16
-  plus_gros_grand_theme_max: 0.35   # 01/12 (v2.1.0) : Justice 16,2 % des articles rangés
-  part_divers_max: 0.20             # 01/12 (v2.1.0) : 2,9 % ; au-delà, la liste ne colle plus à l'actualité
 
 # Dérive : la presse change tous les jours, les métriques bougent.
 # Une alerte de dérive n'est pas bloquante seule. Si la même alerte revient
@@ -30,10 +23,8 @@ derive:
   surveillance:
     part_bruit_max: 0.20
     silhouette_min: 0.15
-    plus_gros_theme_max: 0.10
+    plus_gros_theme_max: 0.20
     variation_nb_themes_max: 0.50   # écart relatif à la médiane des jours précédents
-    part_divers_max: 0.10           # Divers qui grossit : un sujet nouveau sans grand thème
-    plus_gros_grand_theme_max: 0.25
 
 # Relecture humaine d'un échantillon d'articles du run en service.
 relecture:
