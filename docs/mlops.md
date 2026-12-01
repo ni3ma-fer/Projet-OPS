@@ -347,3 +347,62 @@ Docker. Il utilisait donc la configuration 3.1.0 avec l'ancien code, sans calcul
   (la présidentielle 2027 : Tondelier, Larcher, Lisnard ; l'affaire Sarkozy).
 * Les sujets au-delà du 15ᵉ ne sont pas dans l'édition : le plafond est un choix de lisibilité.
   On le change par une PR, comme tout paramètre.
+
+## 9. Comparaison avec l'approche hiérarchique (branche `feat/td6`)
+
+Une autre branche de l'équipe regroupe les articles par **regroupement hiérarchique** (cosinus,
+liaison moyenne) avec le modèle E5. Pour choisir entre les deux approches, nous les avons
+mesurées sur les mêmes articles, avec les mêmes métriques, dans les deux modèles
+(`scripts/comparer_td6_e5.py` et `scripts/comparer_f1.py`).
+
+### 9.1 Mesure interne : silhouette et articles non rangés (1231 articles, 24 h)
+
+| Modèle | Regroupeur | Groupes | Médiane | Non rangés | Silhouette |
+|---|---|---|---|---|---|
+| MiniLM | BERTopic (pipeline) | 108 | 8 | 13,2 % | 0,199 |
+| MiniLM | Hiérarchique, seuil 0,6 | 121 | 5 | 11,9 % | 0,218 |
+| E5 | BERTopic | 109 | 7 | 14,5 % | 0,157 |
+| E5 | Hiérarchique, seuil 0,16 | 118 | 5 | 16,7 % | 0,187 |
+
+La silhouette ne se lit qu'avec la part d'articles non rangés : elle monte quand on écarte
+plus d'articles (hiérarchique MiniLM : 0,33 à 33 % non rangés, 0,57 à 69 %). À couverture
+comparable, les deux regroupeurs sont proches et E5 n'améliore pas la silhouette.
+
+### 9.2 Mesure externe : F1 sur 170 paires annotées « même histoire » ou non
+
+| Modèle | Regroupeur | F1 | Intervalle à 95 % |
+|---|---|---|---|
+| MiniLM | **BERTopic (pipeline en service)** | 0,82 | 0,74 – 0,88 |
+| MiniLM | Hiérarchique, seuil 0,4 | 0,90 | 0,84 – 0,94 |
+| MiniLM | Hiérarchique, seuil 0,6 | 0,80 | 0,73 – 0,86 |
+| E5 | BERTopic | 0,90 | 0,84 – 0,95 |
+| E5 | Hiérarchique, seuil 0,13 (branche `feat/td6`) | 0,94 | 0,89 – 0,97 |
+| E5 | Hiérarchique, seuil 0,16 | 0,82 | 0,76 – 0,88 |
+
+### 9.3 Lecture
+
+* La branche `feat/td6` (hiérarchique + E5, seuil 0,13) regroupe plus juste que la nôtre
+  (0,94 contre 0,82, intervalles disjoints).
+* Son F1 dépend du seuil, et le meilleur réglage laisse environ la moitié des articles non
+  rangés (51 à 56 % mesurés). Aux seuils où le hiérarchique range autant d'articles que
+  BERTopic (MiniLM 0,6 ; E5 0,16), son F1 est de 0,80 à 0,82, comme BERTopic.
+* C'est donc un compromis entre précision des groupes et part d'articles rangés, pas une
+  supériorité d'une méthode.
+
+### 9.4 Décision
+
+Nous gardons **BERTopic avec MiniLM** : il range près de 90 % des articles, reste dans la ligne
+du TD 5 (comparaison avec KMeans et HDBSCAN seul), donne des mots-clés par sujet et fonctionne
+avec toute la chaîne d'évaluation déjà validée (seuils, registre, relecture, retour arrière).
+
+### 9.5 Limites
+
+* Les seuils hiérarchiques ont été choisis sur les mêmes paires que celles qui les mesurent
+  (avantage pour lui) ; BERTopic n'a pas été retouché.
+* Les paires mesurent « même événement » et ont été annotées par une seule personne ; elles
+  ont été tirées selon la similarité MiniLM.
+* Les parts d'articles non rangés viennent de fenêtres différentes de celle des paires.
+* Une seule journée mesurée. La silhouette est calculée en cosinus sur les vecteurs complets,
+  ce qui favorise légèrement le regroupement hiérarchique.
+* Le filtre « au moins 3 sources » et les titres d'événements de l'autre branche ne sont pas
+  évalués ici.
