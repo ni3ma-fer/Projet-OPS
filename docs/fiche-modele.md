@@ -1,25 +1,30 @@
-# Fiche modèle — regroupement thématique de la gazette
+# Fiche modèle — les actualités du jour de la gazette
 
 > TD 6 · Mise à jour : 01/12/2026 · Version en service : voir `SELECT * FROM version_en_service;`
 
 ## Ce que fait le modèle
 
-Chaque passage du pipeline (toutes les 30 min), il range les articles propres des dernières
-24 h **par sujet d'actualité** et nomme chaque sujet par ses mots-clés. Depuis la version 2,
-les ~85 sujets sont rangés dans **14 grands thèmes** (13 d'une liste fixe + « Divers ») :
-la gazette se lit grand thème → sujets → articles (voir `docs/mlops.md`, section 8). La gazette du TD 7 se
-construit à partir de ces thèmes.
+Chaque passage du pipeline (toutes les 30 min), il prend les articles propres des dernières
+24 h et en sort **les 10 à 20 actualités du jour** : chaque actualité est un groupe d'articles
+qui racontent la **même histoire**, repris par plusieurs sources (« Législatives en Espagne :
+la droite gagne, Sánchez perd »). Elle est nommée par le titre de son article le plus central.
+Depuis la version 3.0.0, c'est un regroupement par événement, pas une classification dans des
+rubriques (voir `docs/mlops.md`, section 9). La gazette du TD 7 se construit à partir de ces
+actualités.
 
-Le modèle ne résume pas les articles, ne génère pas de texte et ne classe pas les articles dans
-des rubriques fixées à l'avance : les thèmes sont découverts chaque jour à partir des données.
+Le modèle ne résume pas les articles et ne génère pas de texte. Les actualités sont découvertes
+chaque jour à partir des données ; aucune liste n'est fixée à l'avance.
 
 | Étape | Outil | Paramètres (`config/clustering.yaml`) |
 |---|---|---|
 | Vectoriser titre + extrait | `paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions, CPU) | `embeddings.modele` |
-| Réduire les dimensions | UMAP, distance cosinus, graine 42 | `umap.*` |
-| Regrouper | HDBSCAN : trouve le nombre de thèmes, accepte le bruit | `hdbscan.*` |
-| Nommer | c-TF-IDF (BERTopic) avec mots vides français | `vectorizer.*` |
-| Ranger dans un grand thème (v2) | sujet → grand thème le plus proche d'une liste fixe de 13, « Divers » sous 0,30 | `grands_themes.*`, `config/grands_themes.yaml` |
+| Regrouper par histoire | regroupement hiérarchique, cosinus, lien moyen, coupé à 0,40 | `actualites.seuil_distance` |
+| Garder ce qui est repris | ≥ 3 articles de ≥ 3 sources différentes | `actualites.min_articles`, `actualites.min_sources` |
+| Classer et couper | par nombre de sources puis d'articles, les 20 premières | `actualites.nb_max` |
+| Nommer | titre de l'article le plus central + mots-clés c-TF-IDF (mots vides français) | `vectorizer.*` |
+
+Versions précédentes, toujours exécutables en cas de retour arrière : 1.x (BERTopic : UMAP +
+HDBSCAN, ~85 sujets) et 2.x (les mêmes sujets rangés dans 13 grands thèmes + Divers).
 
 Pas d'entraînement ni de fine-tuning : le modèle d'embedding est pré-entraîné. Ce qui change
 d'une version à l'autre, ce sont les paramètres du regroupement et du nommage.
@@ -32,24 +37,28 @@ d'une version à l'autre, ce sont les paramètres du regroupement et du nommage.
 * **Cache :** les vecteurs sont dans la table `embeddings`, avec le modèle et la version de la
   bibliothèque qui les a calculés. Un article n'est vectorisé qu'une fois.
 * **Jeu d'évaluation de la CI :** `evaluation/jeu-reference.npz`, une journée entière (la
-  veille de la PR). Il contient des identifiants et des vecteurs, aucun texte d'article.
+  veille de la PR). Il contient les identifiants, les vecteurs et la source de chaque article,
+  aucun texte d'article.
 
 ## Métriques et seuils
 
 Il n'y a pas de vérité terrain (personne ne dit quels sont les « vrais » thèmes du jour). On
 s'appuie donc sur des métriques internes, des garde-fous et une relecture humaine.
 
-| Métrique | Ce qu'elle dit | Seuil bloquant | Surveillance (dérive) | Run de référence 30/11 |
+Seuils de la version 3 (`seuils_actualites`) :
+
+| Métrique | Ce qu'elle dit | Seuil bloquant | Surveillance (dérive) | Run du 01/12 (945 articles) |
 |---|---|---|---|---|
-| `nb_themes` | nombre de sujets trouvés | 10 à 250 | ±50 % de la médiane des 7 jours | 89 |
-| `part_bruit` | articles rangés dans aucun thème | ≤ 35 % | ≤ 20 % | 13,7 % |
-| `plus_gros_theme` | part des articles du plus gros thème | ≤ 15 % | ≤ 10 % | 6,8 % |
-| `silhouette` | séparation des thèmes (cosinus, hors bruit) | ≥ 0,05 | ≥ 0,15 | 0,187 |
-| `nb_articles` | taille de l'entrée | ≥ 50 | — | 1 075 |
-| `nb_grands_themes` (v2) | grands thèmes non vides | 8 à 16 | — | 14 (01/12) |
-| `plus_gros_grand_theme` (v2) | part du plus gros grand thème | ≤ 35 % | ≤ 25 % | 16,2 % (01/12) |
-| `part_divers` (v2) | sujets loin de tous les grands thèmes | ≤ 20 % | ≤ 10 % | 2,9 % (01/12) |
-| relecture humaine | sur 10 articles tirés au hasard, combien sont dans le bon thème | ≥ 70 % (demande une revue) | — | voir `relectures` |
+| `nb_themes` | nombre d'actualités | 10 à 20 | ±30 % de la médiane des 7 jours | 20 |
+| `plus_gros_theme` | part des articles dans la plus grosse actualité | ≤ 10 % | ≤ 8 % | 3,4 % |
+| `cohesion_min` | similarité moyenne au centre, pour l'actualité la moins soudée | ≥ 0,75 | ≥ 0,80 | 0,83 |
+| `silhouette` | séparation des actualités (cosinus) | ≥ 0,05 | — | 0,52 |
+| `nb_articles` | taille de l'entrée | ≥ 50 | — | 945 |
+| relecture humaine | sur 10 articles tirés au hasard, combien sont dans la bonne actualité | ≥ 70 % (demande une revue) | — | voir `relectures` |
+
+`part_bruit` (75 % le 01/12) n'est pas un seuil en v3 : les articles peu repris restent hors
+des actualités, c'est voulu. Les versions 1.x et 2.x gardent leurs seuils (`seuils` :
+10 à 250 sujets, bruit ≤ 35 %, plus gros sujet ≤ 15 %, grands thèmes 8 à 16, Divers ≤ 20 %).
 
 Les seuils sont dans `config/evaluation.yaml`. Le verdict de chaque run est enregistré dans
 `runs_clustering.verdict` :
@@ -61,22 +70,18 @@ Les seuils sont dans `config/evaluation.yaml`. Le verdict de chaque run est enre
 
 ## Limites connues
 
-Elles viennent de la relecture du 30/11 (`docs/mlops.md`, section 4) :
+Version 3 (détail dans `docs/mlops.md`, section 9) :
 
-* **Fourre-tout de faits divers locaux** (`mcdonald / portes / côte`) : l'embedding rapproche
-  des articles par registre (« commerce local ») plus que par événement.
-* **Un même événement coupé en deux** (le match France–Afrique du Sud d'un côté, la polémique
-  Dupont de l'autre).
-* **Noms redondants ou incomplets** : `sarkozy / nicolas sarkozy / nicolas`, à cause des
-  bigrammes ; « législatives » absent du thème sur l'Espagne.
-* **La silhouette est faible dans l'absolu** (0,15 à 0,19) : c'est normal pour des textes
-  courts, mais elle ne se compare pas entre algorithmes (le bruit est exclu du calcul).
-* **Une seule langue utile (français)**, des titres courts : un extrait vide affaiblit le vecteur.
+* **Une grosse histoire peut se couper en deux actualités** (deux angles de la présidentielle
+  2027) ; à l'inverse, au-delà du seuil 0,40, des faits différents fusionnent.
+* **Le classement favorise ce qui est repris partout** : un fait régional couvert par une seule
+  source n'entre pas dans la liste.
+* **La liste bouge dans la journée** (fenêtre glissante de 24 h, run toutes les 30 min).
+* **Le seuil 0,40 vient de trois journées** : à revoir avec plus d'historique.
+* **Titres courts, extraits parfois vides** : un vecteur faible peut laisser un article hors de
+  son actualité.
 * **Le jeu de la CI vieillit** : il ne représente qu'une journée. Il faut le régénérer dans la PR
   si le modèle d'embedding change, ou s'il a plus de 7 jours.
-
-* **Grands thèmes (v2)** : un sujet mélangé hérite d'un seul grand thème ; un sujet vraiment
-  nouveau tombe dans « Divers » ; les phrases d'exemple doivent rester génériques.
 
 ## Cycle de vie et responsabilités
 

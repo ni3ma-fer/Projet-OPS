@@ -233,7 +233,7 @@ les deux runs du même instant : 85 thèmes, même bruit, même silhouette.
 * « Le merge promeut » suppose que le fichier mergé arrive dans le conteneur : en local, via le
   volume `./config` ; sur l'infra fournie, au prochain déploiement.
 
-## 8. Des sujets aux grands thèmes (version 2, retour du professeur)
+## 8. Des sujets aux grands thèmes (version 2, remplacée par la version 3, voir section 9)
 
 **Le constat :** 84 thèmes, c'est trop pour une édition. Le professeur demande environ 12 à 15
 thèmes, sous forme de liste.
@@ -302,3 +302,202 @@ SELECT grand_theme, nb_sujets, nb_articles, sujets FROM grands_themes_du_jour;
 * Les phrases d'exemple influencent le rangement : elles doivent rester génériques, sinon la
   liste colle à une seule journée. Les modifier = une nouvelle version.
 * Le seuil « Divers » (0,30) a été choisi sur une seule journée.
+
+## 9. Les actualités du jour (version 3, deuxième retour du professeur)
+
+**Le constat :** les grands thèmes de la version 2 sont des rubriques (« Justice », « Sport »).
+C'est de la **classification**, et ce n'est pas ce qui est demandé. Le professeur veut que le
+regroupement sorte chaque jour **10 à 20 actualités** : des groupes d'articles qui racontent la
+**même histoire**. Exemple : « Pedro Sánchez perd les législatives en Espagne » est une
+actualité, et le groupe réunit les articles de toutes les sources qui en parlent.
+
+**Ce qui change :** une actualité est un événement couvert par plusieurs rédactions, pas une
+famille de sujets. La version 3.0.0 (`algorithme: actualites`) remplace BERTopic et la liste
+des grands thèmes par trois étapes :
+
+1. **Regrouper par histoire.** Regroupement hiérarchique des vecteurs des articles (distance
+   cosinus, lien moyen), coupé à **0,40**. Deux articles ne finissent dans le même groupe que
+   s'ils sont très proches, donc s'ils racontent le même fait.
+2. **Garder ce qui est repris.** Un groupe devient une actualité s'il réunit au moins
+   **3 articles** de **3 sources différentes**. Une histoire qu'une seule rédaction raconte
+   n'est pas « l'actualité du jour ».
+3. **Classer et couper.** Les groupes sont classés par nombre de sources, puis d'articles, et
+   on garde les **20 premiers**. Le titre de l'article le plus proche du centre du groupe sert
+   de nom : il se lit comme un titre de une. Les mots-clés (c-TF-IDF) viennent en plus.
+
+Les autres articles (sujets isolés, peu repris) restent hors de la liste : environ 75 % des
+articles d'une journée. C'est voulu. Ils sont dans la base mais ne font pas l'actualité du jour.
+
+### Réglage (fenêtres de 24 h du 29/11, du 30/11 et du 01/12)
+
+| Seuil de distance | Groupes repris par ≥ 3 sources | Cohésion la plus faible du top 20 | Constat |
+|---|---|---|---|
+| 0,35 | 46 (01/12) | 0,86 | groupes très serrés, des articles d'une même histoire restent dehors (la grève : 13 articles contre 17 à 0,40) |
+| **0,40** | **15 à 53** | **0,82 à 0,84** | **retenu** : une histoire par groupe, au moins 15 actualités même le 29/11 (287 articles) |
+| 0,45 | 18 à 59 | 0,79 à 0,82 | les dîners et accords de la présidentielle commencent à fusionner |
+| 0,55 | 81 (01/12) | 0,72 | « Présidentielle 2027 » avale 68 articles sur plusieurs événements |
+
+Exiger 2 sources au lieu de 3 ne change pas le top 20 du 30/11 ni du 01/12 (la 20e
+actualité y a 4 ou 5 sources). Le 29/11, jour creux, cela ajoute 2 groupes couverts par
+seulement deux rédactions.
+
+### Seuils (`config/evaluation.yaml`, section `seuils_actualites`)
+
+| Seuil | Valeur | Run du 01/12 (945 articles) |
+|---|---|---|
+| nombre d'actualités | 10 à 20 | 20 |
+| plus grosse actualité | ≤ 10 % des articles (surveillance : 8 %) | 3,4 % (Sarkozy, 32 articles) |
+| cohésion de chaque actualité | ≥ 0,75 (surveillance : 0,80) | 0,83 au plus bas |
+| silhouette | ≥ 0,05 | 0,52 |
+
+La **cohésion** est la similarité moyenne des articles avec le centre de leur actualité. Si
+elle baisse, des histoires différentes se mélangent. Il n'y a **pas de seuil de bruit** pour
+la v3, puisque 75 % des articles restent hors des actualités par construction. La dérive
+compare chaque run aux jours précédents **du même algorithme**, pour ne pas confronter
+20 actualités à 85 sujets BERTopic.
+
+Les versions 1.x et 2.x gardent leurs seuils (`seuils`, `surveillance`) et le code sait
+toujours les exécuter : un retour arrière vers la 2.1.0 fonctionne. La preuve : pendant le
+cycle de promotion, la 2.1.0 a tourné à côté de la 3.0.0.
+
+### Passage par le circuit (01/12, 13 h 36 UTC)
+
+| Étape | Résultat |
+|---|---|
+| CI locale sur le jeu du 30/11 (850 articles, régénéré avec la source de chaque article) | `ACCEPTE`, 20 actualités, cohésion ≥ 0,82 |
+| Le pipeline enregistre 3.0.0 comme candidate | `registre_evenements` : enregistrement |
+| Deux runs sur la même fenêtre | 2.1.0 : 86 sujets, `accepte` ; 3.0.0 : 20 actualités, `accepte` |
+| Promotion | 3.0.0 en production, 2.1.0 retirée ; 20 actualités publiées |
+
+### La liste des actualités du 01/12 (run `cluster_20261201T133603Z_v3.0.0`)
+
+| Rang | Actualité (titre de l'article central) | Sources | Articles | Mots-clés |
+|---:|---|---:|---:|---|
+| 1 | Nicolas Sarkozy condamné : dans le dossier libyen, la cour d'appel reste ferme | 14 | 32 | sarkozy, nicolas, libyen, affaire |
+| 2 | Léon Marchand pulvérise son record du monde sur 200 m 4 nages et s'offre un premier titre mondial en petit bassin | 12 | 17 | bassin, marchand, léon, petit |
+| 3 | Législatives en Espagne : majorité à droite, extrême droite en position de force, gueule de bois à gauche | 11 | 22 | droite, espagne, législatives, extrême |
+| 4 | Présidentielle 2027 : les Écologistes et LFI parviennent à un accord de gouvernement derrière Jean-Luc Mélenchon | 11 | 17 | accord, écologistes, tondelier, mélenchon |
+| 5 | Refus de mariage à Béziers : Robert Ménard condamné à une amende et un an d'inéligibilité | 11 | 12 | ménard, béziers, robert, inéligibilité |
+| 6 | Présidentielle 2027 : que retenir du dîner organisé par Gérard Larcher avec Attal, Philippe, Lisnard et Retailleau ? | 11 | 11 | larcher, gérard, primaire, dîner |
+| 7 | Présidentielle 2027 : un maire retire son parrainage à Teddy Riner à cause de ses positions sur l'Ukraine | 10 | 13 | teddy, riner, ukraine, judoka |
+| 8 | Grève du 1er décembre pour la hausse des salaires | 9 | 17 | grève, salaires, mobilisation, journée |
+| 9 | Guerre en Ukraine : Kiev bombardée en plein jour, plusieurs morts et des dizaines de blessés | 9 | 12 | kiev, ukraine, attaque, guerre |
+| 10 | Savoie : un restaurant d'altitude qui refusait l'eau du robinet gratuite écope de 10 000 euros d'amende | 9 | 9 | restaurant, eau, amende, clients |
+| 11 | Disparition de Marion Wagon : le profil de l'agriculteur visé par les nouvelles fouilles | 8 | 10 | wagon, marion, fouilles, disparition |
+| 12 | Journée mondiale contre le sida | 8 | 10 | vih, sida, lutte, mondiale |
+| 13 | Deux nouveaux pandas chinois arriveront au zoo de Beauval en janvier 2027 | 8 | 8 | pandas, beauval, nouveaux, arriveront |
+| 14 | Primaire de la droite et du centre | 7 | 9 | candidat, présidentielle, élection, droite |
+| 15 | Deux églises attaquées par des colons israéliens en Cisjordanie | 7 | 7 | israéliens, colons, églises, cisjordanie |
+| 16 | Procès d'Émilie König : l'ancienne djihadiste condamnée à 16 ans de réclusion criminelle | 7 | 7 | könig, réclusion, émilie, condamnée |
+| 17 | Salaires : le patronat veut protéger ses exonérations de cotisations | 6 | 6 | patrons, cotisations, salaires, coût |
+| 18 | Présidentielle 2027 : Raphaël Glucksmann propose des « couscous de la République » face aux banquets du Canon français | 6 | 6 | glucksmann, canon, couscous, banquets |
+| 19 | Guerre en Ukraine : l'Estonie ferme sa frontière avec la Russie | 5 | 8 | estonie, frontière, russie, sabotage |
+| 20 | Bernard Pallot, qui avait tué sa femme gravement malade à sa demande, acquitté une nouvelle fois en appel | 5 | 5 | malade, pallot, octogénaire, acquitté |
+
+Les titres sont raccourcis ici ; le titre complet est dans `actualites_du_jour.actualite`.
+
+### Voir la liste du jour
+
+```sql
+SELECT grand_theme, nb_sujets, nb_articles, sujets FROM grands_themes_du_jour;
+```
+
+### Limites connues
+
+* Un sujet mélangé hérite d'un seul grand thème (ex. `teddy / riner / judoka` rangé en
+  International parce que le sujet mêle Teddy Riner et l'Ukraine) : l'erreur vient du sujet.
+* Les phrases d'exemple influencent le rangement : elles doivent rester génériques, sinon la
+  liste colle à une seule journée. Les modifier = une nouvelle version.
+* Le seuil « Divers » (0,30) a été choisi sur une seule journée.
+
+## 9. Les actualités du jour (version 3, deuxième retour du professeur)
+
+**Le constat :** les grands thèmes de la version 2 sont des rubriques (« Justice », « Sport »).
+C'est de la **classification**, et ce n'est pas ce qui est demandé. Le professeur veut que le
+regroupement sorte chaque jour **10 à 20 actualités** : des groupes d'articles qui racontent la
+**même histoire**. Exemple : « Pedro Sánchez perd les législatives en Espagne » est une
+actualité, et le groupe réunit les articles de toutes les sources qui en parlent.
+
+**Ce qui change :** une actualité est un événement couvert par plusieurs rédactions, pas une
+famille de sujets. La version 3.0.0 (`algorithme: actualites`) remplace BERTopic et la liste
+des grands thèmes par trois étapes :
+
+1. **Regrouper par histoire.** Regroupement hiérarchique des vecteurs des articles (distance
+   cosinus, lien moyen), coupé à **0,40**. Deux articles ne finissent dans le même groupe que
+   s'ils sont très proches, donc s'ils racontent le même fait.
+2. **Garder ce qui est repris.** Un groupe devient une actualité s'il réunit au moins
+   **3 articles** de **3 sources différentes**. Une histoire qu'une seule rédaction raconte
+   n'est pas « l'actualité du jour ».
+3. **Classer et couper.** Les groupes sont classés par nombre de sources, puis d'articles, et
+   on garde les **20 premiers**. Le titre de l'article le plus proche du centre du groupe sert
+   de nom : il se lit comme un titre de une. Les mots-clés (c-TF-IDF) viennent en plus.
+
+Les autres articles (sujets isolés, peu repris) restent hors de la liste : environ 75 % des
+articles d'une journée. C'est voulu. Ils sont dans la base mais ne font pas l'actualité du jour.
+
+### Réglage (fenêtres de 24 h du 29/11, du 30/11 et du 01/12)
+
+| Seuil de distance | Groupes repris par ≥ 3 sources | Cohésion la plus faible du top 20 | Constat |
+|---|---|---|---|
+| 0,35 | 46 (01/12) | 0,86 | groupes très serrés, des articles d'une même histoire restent dehors (la grève : 13 articles contre 17 à 0,40) |
+| **0,40** | **15 à 53** | **0,82 à 0,84** | **retenu** : une histoire par groupe, au moins 15 actualités même le 29/11 (287 articles) |
+| 0,45 | 18 à 59 | 0,79 à 0,82 | les dîners et accords de la présidentielle commencent à fusionner |
+| 0,55 | 81 (01/12) | 0,72 | « Présidentielle 2027 » avale 68 articles sur plusieurs événements |
+
+Exiger 2 sources au lieu de 3 ne change pas le top 20 du 30/11 ni du 01/12 (la 20e
+actualité y a 4 ou 5 sources). Le 29/11, jour creux, cela ajoute 2 groupes couverts par
+seulement deux rédactions.
+
+### Seuils (`config/evaluation.yaml`, section `seuils_actualites`)
+
+| Seuil | Valeur | Run du 01/12 (945 articles) |
+|---|---|---|
+| nombre d'actualités | 10 à 20 | 20 |
+| plus grosse actualité | ≤ 10 % des articles (surveillance : 8 %) | 3,4 % (Sarkozy, 32 articles) |
+| cohésion de chaque actualité | ≥ 0,75 (surveillance : 0,80) | 0,83 au plus bas |
+| silhouette | ≥ 0,05 | 0,52 |
+
+La **cohésion** est la similarité moyenne des articles avec le centre de leur actualité. Si
+elle baisse, des histoires différentes se mélangent. Il n'y a **pas de seuil de bruit** pour
+la v3, puisque 75 % des articles restent hors des actualités par construction. La dérive
+compare chaque run aux jours précédents **du même algorithme**, pour ne pas confronter
+20 actualités à 85 sujets BERTopic.
+
+Les versions 1.x et 2.x gardent leurs seuils (`seuils`, `surveillance`) et le code sait
+toujours les exécuter : un retour arrière vers la 2.1.0 fonctionne. La preuve : pendant le
+cycle de promotion, la 2.1.0 a tourné à côté de la 3.0.0.
+
+### Passage par le circuit (01/12, 13 h 36 UTC)
+
+| Étape | Résultat |
+|---|---|
+| CI locale sur le jeu du 30/11 (850 articles, régénéré avec la source de chaque article) | `ACCEPTE`, 20 actualités, cohésion ≥ 0,82 |
+| Le pipeline enregistre 3.0.0 comme candidate | `registre_evenements` : enregistrement |
+| Deux runs sur la même fenêtre | 2.1.0 : 86 sujets, `accepte` ; 3.0.0 : 20 actualités, `accepte` |
+| Promotion | 3.0.0 en production, 2.1.0 retirée ; 20 actualités publiées |
+
+Les 20 actualités du 01/12 : Sarkozy condamné en appel (14 sources), le record de Léon
+Marchand, **les législatives en Espagne** (11 sources, 22 articles), l'accord Écologistes–LFI,
+Robert Ménard condamné, le dîner de Gérard Larcher, Teddy Riner, la grève du 1er décembre,
+Kiev bombardée, l'amende du restaurant savoyard, Marion Wagon, la journée contre le sida, les
+pandas de Beauval, la primaire de la droite, les églises attaquées en Cisjordanie, le procès
+d'Émilie König, le coût du travail, les banquets de Glucksmann, l'Estonie face à la Russie,
+l'acquittement de Bernard Pallot.
+
+### Voir la liste du jour
+
+```sql
+SELECT rang, nb_sources, nb_articles, actualite, mots_cles, sources
+FROM actualites_du_jour;
+```
+
+### Limites connues
+
+* Une grosse histoire peut se couper en deux actualités, par exemple deux angles de la
+  présidentielle 2027 (accord Écologistes–LFI d'un côté, dîner de Larcher de l'autre). Ce sont
+  bien deux faits différents, mais un lecteur peut les voir comme un seul sujet.
+* Le classement favorise les histoires nationales, reprises partout. Un fait régional important
+  mais couvert par une seule source n'y entre pas.
+* La fenêtre glisse sur 24 h et le run passe toutes les 30 min : la liste évolue au fil de la
+  journée. La gazette du TD 7 prendra le run publié à l'heure de l'édition.
+* Le seuil 0,40 a été choisi sur trois journées. Il faudra le revoir avec plus d'historique.
