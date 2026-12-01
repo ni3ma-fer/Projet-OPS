@@ -5,7 +5,7 @@
 ## Ce que fait le modèle
 
 Chaque passage du pipeline (toutes les 30 min), il prend les articles propres des dernières
-24 h et en sort **les 10 à 20 actualités du jour** : chaque actualité est un groupe d'articles
+24 h et en sort **les 15 actualités du jour** (au plus ; 10 au minimum) : chaque actualité est un groupe d'articles
 qui racontent la **même histoire**, repris par plusieurs sources (« Législatives en Espagne :
 la droite gagne, Sánchez perd »). Elle est nommée par le titre de son article le plus central.
 Depuis la version 3.0.0, c'est un regroupement par événement, pas une classification dans des
@@ -17,11 +17,12 @@ chaque jour à partir des données ; aucune liste n'est fixée à l'avance.
 
 | Étape | Outil | Paramètres (`config/clustering.yaml`) |
 |---|---|---|
-| Vectoriser titre + extrait | `paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions, CPU) | `embeddings.modele` |
-| Regrouper par histoire | regroupement hiérarchique, cosinus, lien moyen, coupé à 0,40 | `actualites.seuil_distance` |
+| Vectoriser titre + extrait | `intfloat/multilingual-e5-base` (768 dimensions, CPU) depuis la 3.1.0 ; MiniLM-L12 avant | `embeddings.modele` |
+| Regrouper par histoire | regroupement hiérarchique, cosinus, lien moyen, coupé à 0,13 (E5 ; 0,40 avec MiniLM) | `actualites.seuil_distance` |
 | Garder ce qui est repris | ≥ 3 articles de ≥ 3 sources différentes | `actualites.min_articles`, `actualites.min_sources` |
-| Classer et couper | par nombre de sources puis d'articles, les 20 premières | `actualites.nb_max` |
-| Nommer | titre de l'article le plus central + mots-clés c-TF-IDF (mots vides français) | `vectorizer.*` |
+| Classer et couper | par nombre de sources puis d'articles, les 15 premières (20 jusqu'à la 3.1.0) | `actualites.nb_max` |
+| Nommer | titre de une (parmi les 5 articles les plus centraux, sans « EN DIRECT » ni préfixe) + mots-clés c-TF-IDF | `actualites.titre_de_une`, `vectorizer.*` |
+| Dire la confiance | probabilité « même histoire » (logistique sur paires annotées), moyennée sur l'actualité : haute / moyenne / faible | `actualites.confiance` |
 
 Versions précédentes, toujours exécutables en cas de retour arrière : 1.x (BERTopic : UMAP +
 HDBSCAN, ~85 sujets) et 2.x (les mêmes sujets rangés dans 13 grands thèmes + Divers).
@@ -42,6 +43,9 @@ d'une version à l'autre, ce sont les paramètres du regroupement et du nommage.
 
 ## Métriques et seuils
 
+Mesure de la qualité du regroupement lui-même (précision, rappel, F1 sur 180 paires annotées, avec
+intervalles de confiance) : `docs/poc-actualites.md`. Version 3.1.0 : F1 0,94 [0,89–0,98].
+
 Il n'y a pas de vérité terrain (personne ne dit quels sont les « vrais » thèmes du jour). On
 s'appuie donc sur des métriques internes, des garde-fous et une relecture humaine.
 
@@ -49,9 +53,10 @@ Seuils de la version 3 (`seuils_actualites`) :
 
 | Métrique | Ce qu'elle dit | Seuil bloquant | Surveillance (dérive) | Run du 01/12 (945 articles) |
 |---|---|---|---|---|
-| `nb_themes` | nombre d'actualités | 10 à 20 | ±30 % de la médiane des 7 jours | 20 |
+| `nb_themes` | nombre d'actualités | 10 à 20 | ±30 % de la médiane des 7 jours | 15 (3.2.0) |
 | `plus_gros_theme` | part des articles dans la plus grosse actualité | ≤ 10 % | ≤ 8 % | 3,4 % |
-| `cohesion_min` | similarité moyenne au centre, pour l'actualité la moins soudée | ≥ 0,75 | ≥ 0,80 | 0,83 |
+| `cohesion_min` | similarité moyenne au centre, pour l'actualité la moins soudée | ≥ 0,75 | ≥ 0,80 | 0,83 (MiniLM) ; 0,94 (E5) |
+| `confiance_moyenne` (3.1.0) | moyenne des scores de confiance des actualités | ≥ 0,65 | ≥ 0,75 | 0,86 |
 | `silhouette` | séparation des actualités (cosinus) | ≥ 0,05 | — | 0,52 |
 | `nb_articles` | taille de l'entrée | ≥ 50 | — | 945 |
 | relecture humaine | sur 10 articles tirés au hasard, combien sont dans la bonne actualité | ≥ 70 % (demande une revue) | — | voir `relectures` |

@@ -501,3 +501,44 @@ FROM actualites_du_jour;
 * La fenêtre glisse sur 24 h et le run passe toutes les 30 min : la liste évolue au fil de la
   journée. La gazette du TD 7 prendra le run publié à l'heure de l'édition.
 * Le seuil 0,40 a été choisi sur trois journées. Il faudra le revoir avec plus d'historique.
+
+## 10. Version 3.1.0 : POC, confiance, suivi et affichage
+
+Le détail, avec tous les chiffres et les intervalles de confiance, est dans
+[`docs/poc-actualites.md`](poc-actualites.md). En résumé :
+
+* **Mesurer au lieu de choisir à l'œil.** 180 paires d'articles annotées « même histoire » ou
+  non (`evaluation/paires-annotees.csv`). Chaque méthode est notée en précision, rappel et F1,
+  avec un intervalle de confiance à 95 % calculé par bootstrap.
+* **Modèle E5 et seuil 0,13.** F1 de 0,94 [0,89–0,98], contre 0,89 [0,84–0,94] pour la 3.0.0.
+  E5 fait mieux dans 96 % des tirages, mais avec 180 paires l'écart reste à la limite du
+  significatif.
+* **Écartés après mesure :** le mélange avec les noms propres et la fusion des groupes
+  proches. Le code reste, testé, et activable par la config (`poids_entites`, `fusion`).
+* **Score de confiance par actualité :** une probabilité « même histoire » ajustée sur les
+  paires annotées (régression logistique), moyennée sur les paires d'articles de
+  l'actualité. Niveaux haute (≥ 0,90), moyenne (≥ 0,75) et faible. Sur les paires annotées,
+  les actualités de confiance haute sont justes à 31 sur 31.
+* **Titre de une :** pas de titre « EN DIRECT », pas de préfixe « Savoie. » ni « VIDÉO. ».
+* **Suivi d'un run à l'autre** (migration 009) : une actualité qui continue garde son
+  `suivi_id` et sa date de première apparition. On la reconnaît par les articles partagés
+  dans la journée, ou par les mots-clés d'un jour à l'autre. La gazette affiche « nouvelle »,
+  « depuis 5 h » ou « 2e jour », et l'évolution du nombre d'articles.
+* **Affichage :**
+
+  ```powershell
+  docker exec gazette-airflow python -m gazette.actualites --articles 3
+  docker exec gazette-airflow python -m gazette.actualites --html /opt/airflow/data/une-du-jour.html
+  ```
+
+  La première commande affiche la liste lisible dans le terminal. La seconde écrit la page
+  « La une du jour » (`data/une-du-jour.html`), qu'on ouvre dans un navigateur : une carte par
+  actualité, avec ses sources, sa confiance, son suivi et ses articles cliquables.
+
+Promotion le 01/12 à 14 h 16 UTC : la CI (jeu du 30/11 régénéré avec E5) rend `ACCEPTE`. La
+3.0.0 et la 3.1.0 tournent sur la même fenêtre de 946 articles, toutes les deux `accepte`. La
+3.1.0 est promue avec 20 actualités et une confiance moyenne de 0,86.
+
+**Version 3.2.0** (14 h 37 UTC) : on ne garde que les 15 actualités les plus reprises
+(`nb_max: 15` au lieu de 20). La CI et le cycle réel (980 articles) l'acceptent, avec une
+confiance moyenne de 0,84, et elle est promue. Le seuil bloquant reste « 10 à 20 actualités ».
