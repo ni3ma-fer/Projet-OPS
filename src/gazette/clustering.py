@@ -235,6 +235,119 @@ def executer_bertopic(
     return labels, probas, mots_par_topic
 
 
+def mots_cles_ctfidf(
+    textes: list[str], labels: list[int], stop_words: list[str] | None, top_n: int
+) -> dict[int, list[str]]:
+    """Mots les plus propres a chaque groupe (c-TF-IDF, comme BERTopic) ; -1 compte comme
+    un groupe a part, pour que les mots de tout le corpus ne remontent pas partout."""
+    import numpy as np
+    from sklearn.feature_extraction.text import CountVectorizer
+
+    groupes = sorted(set(labels))
+    docs = [" ".join(t for t, lbl in zip(textes, labels, strict=True) if lbl == g) for g in groupes]
+    try:
+        vec = CountVectorizer(stop_words=stop_words or None, token_pattern=r"(?u)\b\w\w\w+\b")
+        comptes = vec.fit_transform(docs).toarray().astype(np.float64)
+    except ValueError:  # aucun mot (CI : les textes sont des identifiants)
+        return {}
+    vocab = vec.get_feature_names_out()
+    tf = comptes / np.maximum(comptes.sum(axis=1, keepdims=True), 1.0)
+    idf = np.log(1.0 + comptes.sum(axis=1).mean() / np.maximum(comptes.sum(axis=0), 1.0))
+    poids = tf * idf
+    resultat = {}
+    for ligne, g in enumerate(groupes):
+        if g == -1:
+            continue
+        meilleurs = np.argsort(-poids[ligne])[:top_n]
+        resultat[g] = [str(vocab[j]) for j in meilleurs if comptes[ligne, j] > 0]
+    return resultat
+
+
+def regrouper_actualites(
+    articles: list[dict[str, Any]],
+    matrice: Any,
+    textes: list[str],
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    """Les actualites du jour (version 3) : des groupes d'articles qui racontent la meme histoire.
+
+    1. Regroupement hierarchique des vecteurs (cosinus, lien moyen) coupe a `seuil_distance` :
+       deux articles ne finissent ensemble que s'ils parlent du meme evenement.
+    2. Une actualite = un groupe d'au moins `min_articles` articles venant d'au moins
+       `min_sources` sources differentes : c'est ce que plusieurs redactions ont couvert.
+    3. Classement par nombre de sources, puis d'articles ; on garde les `nb_max` premieres.
+    Le titre de l'article le plus proche du centre du groupe sert de nom.
+    Les autres articles (sujets isoles, peu repris) restent hors des actualites du jour.
+    """
+    import numpy as np
+    from sklearn.cluster import AgglomerativeClustering
+
+    act = config["actualites"]
+    vec_cfg = config.get("vectorizer") or {}
+    n = len(articles)
+    X = np.asarray(matrice, dtype=np.float32)
+    if n >= 2:
+        X = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+        groupes_bruts = AgglomerativeClustering(
+            n_clusters=None, metric="cosine", linkage="average",
+            distance_threshold=float(act["seuil_distance"]),
+        ).fit_predict(X)
+    else:
+        groupes_bruts = np.arange(n)
+
+    par_groupe: dict[int, list[int]] = {}
+    for i, g in enumerate(groupes_bruts):
+        par_groupe.setdefault(int(g), []).append(i)
+    candidats = []
+    for idx in par_groupe.values():
+        sources = {articles[i].get("source") for i in idx} - {None}
+        if len(idx) >= int(act["min_articles"]) and len(sources) >= int(act["min_sources"]):
+            centre = X[idx].mean(axis=0)
+            centre = centre / (np.linalg.norm(centre) or 1.0)
+            sims = X[idx] @ centre
+            candidats.append({
+                "idx": idx,
+                "nb_sources": len(sources),
+                "cohesion": round(float(sims.mean()), 4),
+                "central": idx[int(np.argmax(sims))],
+            })
+    candidats.sort(key=lambda c: (-c["nb_sources"], -len(c["idx"]), articles[c["central"]]["id"]))
+    retenus = candidats[: int(act["nb_max"])]
+
+    labels = [-1] * n
+    for rang, c in enumerate(retenus, start=1):
+        for i in c["idx"]:
+            labels[i] = rang
+    mots = mots_cles_ctfidf(textes, labels, vec_cfg.get("stop_words"),
+                            int(vec_cfg.get("top_n_words", 5))) if retenus else {}
+
+    themes, affectations = [], []
+    for rang, c in enumerate(retenus, start=1):
+        central = articles[c["central"]]
+        mc = mots.get(rang) or [f"actualite_{rang}"]
+        themes.append({
+            "topic_num": rang,
+            "nom": central.get("titre") or " / ".join(mc[:3]),
+            "mots_cles": mc,
+            "taille": len(c["idx"]),
+            "nb_sources": c["nb_sources"],
+            "cohesion": c["cohesion"],
+            "article_central": central["id"],
+        })
+        centre = X[c["idx"]].mean(axis=0)
+        centre = centre / (np.linalg.norm(centre) or 1.0)
+        for i in c["idx"]:
+            affectations.append({"article_id": articles[i]["id"], "topic_num": rang,
+                                 "probabilite": round(float(X[i] @ centre), 4)})
+
+    metriques = calculer_metriques(X, labels)
+    tailles = [t["taille"] for t in themes]
+    metriques["plus_gros_theme"] = round(max(tailles) / n, 4) if tailles else None
+    metriques["cohesion_min"] = min((t["cohesion"] for t in themes), default=None)
+    metriques["nb_candidats"] = len(candidats)
+    return {"metriques": metriques, "themes": themes, "affectations": affectations}
+
+
 def regrouper(
     articles: list[dict[str, Any]],
     matrice: Any,
@@ -245,12 +358,17 @@ def regrouper(
 ) -> dict[str, Any]:
     """Regroupe des vecteurs deja calcules : labels, metriques, themes nommes, affectations.
 
+    `algorithme: actualites` (version 3) : les actualites du jour, voir `regrouper_actualites`.
+    Sinon BERTopic (versions 1.x et 2.x, gardees pour pouvoir y revenir).
+
     Si la config a des `grands_themes` (version 2), chaque sujet est range dans un grand
     theme ; `encodeur` sert a vectoriser leurs phrases d'exemple (meme modele que les articles).
 
     Sans base ni modele d'embedding : la CI l'appelle sur le jeu de reference (vecteurs
     seuls, les identifiants servant de textes), le pipeline sur les articles de la fenetre.
     """
+    if config.get("algorithme") == "actualites" and clusterer_fn is None:
+        return regrouper_actualites(articles, matrice, textes, config)
     if len(articles) < 5:
         labels = [-1] * len(articles)
         probas = [0.0] * len(articles)
@@ -420,12 +538,14 @@ def publier_themes(conn: Connection, run_id: str) -> int:
             cur.execute(
                 """
                 INSERT INTO themes (run_id, topic_num, nom, mots_cles, taille, grand_theme,
-                                    similarite_grand_theme)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                    similarite_grand_theme, nb_sources, cohesion,
+                                    article_central)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (run_id, th["topic_num"], th["nom"], th["mots_cles"], th["taille"],
-                 th.get("grand_theme"), th.get("similarite_grand_theme")),
+                 th.get("grand_theme"), th.get("similarite_grand_theme"),
+                 th.get("nb_sources"), th.get("cohesion"), th.get("article_central")),
             )
             ids_theme[th["topic_num"]] = cur.fetchone()[0]
         for aff in artefacts.get("affectations", []):

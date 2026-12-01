@@ -20,6 +20,19 @@ seuils:
   plus_gros_grand_theme_max: 0.35   # 01/12 (v2.1.0) : Justice 16,2 % des articles rangés
   part_divers_max: 0.20             # 01/12 (v2.1.0) : 2,9 % ; au-delà, la liste ne colle plus à l'actualité
 
+# Actualités du jour (version 3.0.0+, algorithme « actualites ») : remplacent `seuils`.
+# Pas de seuil de bruit : les articles peu repris restent hors des actualités, c'est voulu
+# (01/12 : 231 articles sur 942 dans les 20 actualités).
+# Calibrés sur le 29/11, le 30/11 et le 01/12 : 15 à 20 actualités, cohésion >= 0,82,
+# la plus grosse 5 à 7 % des articles.
+seuils_actualites:
+  nb_articles_min: 50
+  nb_themes_min: 10            # « 10 à 20 actualités par jour »
+  nb_themes_max: 20
+  plus_gros_theme_max: 0.10    # au-delà, plusieurs histoires ont fusionné
+  silhouette_min: 0.05
+  cohesion_min: 0.75           # chaque actualité : articles proches de leur centre (cosinus)
+
 # Dérive : la presse change tous les jours, les métriques bougent.
 # Une alerte de dérive n'est pas bloquante seule. Si la même alerte revient
 # `jours_consecutifs` jours de suite, le run est marqué « revue » : les thèmes sont
@@ -34,6 +47,10 @@ derive:
     variation_nb_themes_max: 0.50   # écart relatif à la médiane des jours précédents
     part_divers_max: 0.10           # Divers qui grossit : un sujet nouveau sans grand thème
     plus_gros_grand_theme_max: 0.25
+  surveillance_actualites:
+    plus_gros_theme_max: 0.08
+    cohesion_min: 0.80
+    variation_nb_themes_max: 0.30
 
 # Relecture humaine d'un échantillon d'articles du run en service.
 relecture:

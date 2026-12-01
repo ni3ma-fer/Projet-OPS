@@ -56,14 +56,19 @@ def verifier_seuils(m: dict[str, Any], seuils: dict[str, Any]) -> list[dict[str,
             ok = valeur >= seuil if sens == "min" else valeur <= seuil
         return {"nom": nom, "valeur": valeur, "seuil": seuil, "sens": sens, "ok": ok}
 
-    lignes = [
-        ligne("nb_articles", m.get("nb_articles"), seuils["nb_articles_min"], "min"),
-        ligne("nb_themes_min", m.get("nb_themes"), seuils["nb_themes_min"], "min"),
-        ligne("nb_themes_max", m.get("nb_themes"), seuils["nb_themes_max"], "max"),
-        ligne("part_bruit", m.get("part_bruit"), seuils["part_bruit_max"], "max"),
-        ligne("plus_gros_theme", m.get("plus_gros_theme"), seuils["plus_gros_theme_max"], "max"),
-        ligne("silhouette", m.get("silhouette"), seuils["silhouette_min"], "min"),
+    # Une règle ne s'applique que si son seuil est dans la config : les actualités (v3) n'ont
+    # pas de seuil de bruit (les articles peu repris sont hors des actualités, c'est voulu).
+    regles = [
+        ("nb_articles", "nb_articles", "nb_articles_min", "min"),
+        ("nb_themes_min", "nb_themes", "nb_themes_min", "min"),
+        ("nb_themes_max", "nb_themes", "nb_themes_max", "max"),
+        ("part_bruit", "part_bruit", "part_bruit_max", "max"),
+        ("plus_gros_theme", "plus_gros_theme", "plus_gros_theme_max", "max"),
+        ("silhouette", "silhouette", "silhouette_min", "min"),
+        ("cohesion_min", "cohesion_min", "cohesion_min", "min"),
     ]
+    lignes = [ligne(nom, m.get(met), seuils[cle], sens)
+              for nom, met, cle, sens in regles if cle in seuils]
     # Grands thèmes (version 2+) : seuils appliqués seulement aux runs qui en ont, pour qu'un
     # retour arrière vers une version 1.x reste évaluable.
     if m.get("nb_grands_themes") is not None:
@@ -84,18 +89,19 @@ def alertes_derive(
 ) -> list[str]:
     """Alertes de dérive (non bloquantes seules) pour un run."""
     alertes = []
-    if m.get("part_bruit") is not None and m["part_bruit"] > surveillance["part_bruit_max"]:
-        alertes.append("part_bruit")
-    if m.get("silhouette") is not None and m["silhouette"] < surveillance["silhouette_min"]:
-        alertes.append("silhouette")
-    gros = m.get("plus_gros_theme")
-    if gros is not None and gros > surveillance["plus_gros_theme_max"]:
-        alertes.append("plus_gros_theme")
-    if m.get("part_divers") is not None and m["part_divers"] > surveillance["part_divers_max"]:
-        alertes.append("part_divers")
-    gros_gt = m.get("plus_gros_grand_theme")
-    if gros_gt is not None and gros_gt > surveillance["plus_gros_grand_theme_max"]:
-        alertes.append("plus_gros_grand_theme")
+    for met, cle, sens in (
+        ("part_bruit", "part_bruit_max", "max"),
+        ("silhouette", "silhouette_min", "min"),
+        ("plus_gros_theme", "plus_gros_theme_max", "max"),
+        ("part_divers", "part_divers_max", "max"),
+        ("plus_gros_grand_theme", "plus_gros_grand_theme_max", "max"),
+        ("cohesion_min", "cohesion_min", "min"),
+    ):
+        v = m.get(met)
+        if v is None or cle not in surveillance:
+            continue
+        if (sens == "max" and v > surveillance[cle]) or (sens == "min" and v < surveillance[cle]):
+            alertes.append(met)
     if mediane_nb_themes and m.get("nb_themes") is not None:
         ecart = abs(m["nb_themes"] - mediane_nb_themes) / mediane_nb_themes
         if ecart > surveillance["variation_nb_themes_max"]:
@@ -131,11 +137,17 @@ def evaluer_metriques(
     mediane_nb_themes: float | None = None,
     alertes_jours_precedents: list[list[str]] | None = None,
 ) -> dict[str, Any]:
-    """Métriques -> seuils -> dérive -> verdict. Renvoie tout ce qui est enregistré sur le run."""
-    seuils = verifier_seuils(m, cfg["seuils"])
+    """Métriques -> seuils -> dérive -> verdict. Renvoie tout ce qui est enregistré sur le run.
+
+    Un run `actualites` (v3) est jugé avec `seuils_actualites` et `surveillance_actualites` ;
+    les autres (bertopic, v1.x/v2.x) avec `seuils` et `surveillance`.
+    """
+    actu = m.get("algorithme") == "actualites"
+    seuils = verifier_seuils(m, cfg["seuils_actualites" if actu else "seuils"])
     echecs = [s for s in seuils if not s["ok"]]
     derive_cfg = cfg["derive"]
-    alertes = alertes_derive(m, derive_cfg["surveillance"], mediane_nb_themes)
+    surveillance = derive_cfg["surveillance_actualites" if actu else "surveillance"]
+    alertes = alertes_derive(m, surveillance, mediane_nb_themes)
     persistantes = alertes_persistantes(
         alertes, alertes_jours_precedents or [], int(derive_cfg["jours_consecutifs"])
     )
@@ -143,7 +155,8 @@ def evaluer_metriques(
         "verdict": decider(echecs, persistantes),
         "metriques": {k: m.get(k) for k in (
             "nb_articles", "nb_themes", "taille_mediane", "part_bruit", "silhouette",
-            "plus_gros_theme", "nb_grands_themes", "plus_gros_grand_theme", "part_divers")},
+            "plus_gros_theme", "nb_grands_themes", "plus_gros_grand_theme", "part_divers",
+            "cohesion_min", "algorithme")},
         "seuils": seuils,
         "echecs": [s["nom"] for s in echecs],
         "derive": {
@@ -158,8 +171,14 @@ def evaluer_metriques(
 # --- avec la base -------------------------------------------------------------------------
 
 
-def historique_jours(conn, avant: datetime, jours: int) -> list[dict[str, Any]]:
-    """Dernier run évalué de chacun des `jours` jours précédents (UTC), le plus récent d'abord."""
+def historique_jours(
+    conn, avant: datetime, jours: int, algorithme: str | None = None
+) -> list[dict[str, Any]]:
+    """Dernier run évalué de chacun des `jours` jours précédents (UTC), le plus récent d'abord.
+
+    Seulement les runs du même algorithme : 80 sujets BERTopic contre 20 actualités ne se
+    comparent pas (sinon le premier jour de la v3 déclencherait une fausse dérive).
+    """
     debut = (avant - timedelta(days=jours)).date()
     with conn.cursor() as cur:
         cur.execute(
@@ -168,9 +187,10 @@ def historique_jours(conn, avant: datetime, jours: int) -> list[dict[str, Any]]:
                    execute_le::date, run_id, nb_themes, verdict, evaluation
             FROM runs_clustering
             WHERE verdict IS NOT NULL AND execute_le::date >= %s AND execute_le::date < %s
+              AND (%s::text IS NULL OR algorithme = %s)
             ORDER BY execute_le::date DESC, execute_le DESC
             """,
-            (debut, avant.date()),
+            (debut, avant.date(), algorithme, algorithme),
         )
         lignes = cur.fetchall()
     return [
@@ -215,7 +235,7 @@ def evaluer_run(conn, run_id: str, cfg: dict[str, Any] | None = None) -> dict[st
         cur.execute(
             """
             SELECT execute_le, nb_articles, nb_themes, taille_mediane, part_bruit, silhouette,
-                   artefacts
+                   artefacts, algorithme
             FROM runs_clustering WHERE run_id = %s
             """,
             (run_id,),
@@ -223,9 +243,14 @@ def evaluer_run(conn, run_id: str, cfg: dict[str, Any] | None = None) -> dict[st
         ligne = cur.fetchone()
     if ligne is None:
         raise ValueError(f"run inconnu : {run_id}")
-    execute_le, nb_articles, nb_themes, taille_mediane, part_bruit, silhouette, artefacts = ligne
-    tailles = [t["taille"] for t in (artefacts or {}).get("themes", [])]
+    (execute_le, nb_articles, nb_themes, taille_mediane, part_bruit, silhouette, artefacts,
+     algorithme) = ligne
+    themes = (artefacts or {}).get("themes", [])
+    tailles = [t["taille"] for t in themes]
+    cohesions = [t["cohesion"] for t in themes if t.get("cohesion") is not None]
     m = {
+        "algorithme": algorithme,
+        "cohesion_min": min(cohesions) if cohesions else None,
         "nb_articles": nb_articles,
         "nb_themes": nb_themes,
         "taille_mediane": taille_mediane,
@@ -234,7 +259,9 @@ def evaluer_run(conn, run_id: str, cfg: dict[str, Any] | None = None) -> dict[st
         "plus_gros_theme": round(max(tailles) / nb_articles, 4) if tailles and nb_articles else None,
         **metriques_grands_themes((artefacts or {}).get("themes", [])),
     }
-    historique = historique_jours(conn, execute_le, int(cfg["derive"]["historique_jours"]))
+    historique = historique_jours(
+        conn, execute_le, int(cfg["derive"]["historique_jours"]), algorithme
+    )
     mediane, consecutifs = contexte_derive(historique, execute_le.date())
     resultat = evaluer_metriques(m, cfg, mediane, consecutifs)
     with conn.transaction(), conn.cursor() as cur:
@@ -300,14 +327,17 @@ def verifier_version(cfg: dict[str, Any], cfg_base: dict[str, Any] | None) -> st
     return None
 
 
-def charger_jeu(chemin: Path) -> tuple[list[str], Any, dict[str, Any]]:
+def charger_jeu(chemin: Path) -> tuple[list[str], Any, dict[str, Any], list[str | None]]:
+    """Identifiants, vecteurs, métadonnées et source de chaque article (None si le jeu est
+    antérieur à la v3 : les actualités, qui comptent les sources, n'y trouveront rien)."""
     import numpy as np
 
     with np.load(chemin, allow_pickle=False) as npz:
         ids = [str(i) for i in npz["ids"]]
         vecteurs = npz["vecteurs"].astype(np.float32)
         meta = json.loads(str(npz["meta"]))
-    return ids, vecteurs, meta
+        sources = [str(x) for x in npz["sources"]] if "sources" in npz else [None] * len(ids)
+    return ids, vecteurs, meta, sources
 
 
 def commande_ci(base: str | None, jeu: str | None) -> int:
@@ -324,7 +354,7 @@ def commande_ci(base: str | None, jeu: str | None) -> int:
         code = 1
 
     chemin = Path(jeu or cfg_eval["ci"]["jeu_reference"])
-    ids, vecteurs, meta = charger_jeu(chemin)
+    ids, vecteurs, meta, sources = charger_jeu(chemin)
     age = (datetime.now(timezone.utc).date() - date.fromisoformat(meta["jour"])).days
     sortie += [
         f"* version proposée : `{cfg.get('version')}`",
@@ -340,9 +370,9 @@ def commande_ci(base: str | None, jeu: str | None) -> int:
                       "`python -m gazette.evaluation exporter-jeu`")
 
     if code == 0 or meta["modele"] == cfg["embeddings"]["modele"]:
-        articles = [{"id": i} for i in ids]
+        articles = [{"id": i, "source": s} for i, s in zip(ids, sources, strict=True)]
         res = regrouper(articles, vecteurs, ids, cfg)
-        m = {"nb_articles": len(ids), **res["metriques"]}
+        m = {"nb_articles": len(ids), "algorithme": cfg.get("algorithme"), **res["metriques"]}
         # pas d'historique en CI : seuls les garde-fous comptent
         resultat = evaluer_metriques(m, cfg_eval)
         sortie += ["", "```", resume_texte(resultat), "```"]
@@ -350,6 +380,13 @@ def commande_ci(base: str | None, jeu: str | None) -> int:
         for t in res["themes"]:
             if t.get("grand_theme"):
                 par_gt.setdefault(t["grand_theme"], []).append(t["taille"])
+        if cfg.get("algorithme") == "actualites" and res["themes"]:
+            sortie += ["", "| Rang | Sources | Articles | Cohésion | Article central |",
+                       "|---:|---:|---:|---:|---|"]
+            for t in res["themes"]:
+                sortie.append(f"| {t['topic_num']} | {t['nb_sources']} | {t['taille']} | "
+                              f"{t['cohesion']:.2f} | `{t['article_central']}` |")
+            sortie.append("")
         if par_gt:
             sortie += ["", "| Grand thème | Sujets | Articles |", "|---|---:|---:|"]
             for nom, tailles in sorted(par_gt.items(), key=lambda x: -sum(x[1])):
@@ -375,7 +412,8 @@ def commande_exporter_jeu(sortie: str | None, jour: str | None) -> int:
     """Articles propres d'une journée (la veille, heure de Paris) et leurs vecteurs.
 
     Les vecteurs viennent du cache `embeddings` ; ceux qui manquent sont calculés (et mis en
-    cache). Le jeu ne contient que des identifiants et des vecteurs, aucun texte d'article.
+    cache). Le jeu contient les identifiants, les vecteurs et le nom de la source de chaque
+    article (les actualités comptent les sources), aucun texte d'article.
     """
     import numpy as np
 
@@ -392,16 +430,17 @@ def commande_exporter_jeu(sortie: str | None, jour: str | None) -> int:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT id, titre, extrait FROM articles_propres
+                SELECT id, titre, extrait, source FROM articles_propres
                 WHERE publie_le >= %s AND publie_le < %s ORDER BY id
                 """,
                 (debut, fin),
             )
-            articles = [{"id": i, "titre": t, "extrait": e} for i, t, e in cur.fetchall()]
+            articles = [{"id": i, "titre": t, "extrait": e, "source": src}
+                        for i, t, e, src in cur.fetchall()]
         vecteurs_par_id, _stats = obtenir_embeddings(
             conn, articles, modele, batch_size=int(cfg["embeddings"].get("batch_size", 32))
         )
-    lignes = [(a["id"], a["titre"], vecteurs_par_id[a["id"]]) for a in articles]
+    lignes = [(a["id"], a["titre"], vecteurs_par_id[a["id"]], a["source"]) for a in articles]
     if not lignes:
         print(f"aucun article vectorisé avec {modele} le {j}", file=sys.stderr)
         return 1
@@ -416,7 +455,9 @@ def commande_exporter_jeu(sortie: str | None, jour: str | None) -> int:
     }
     cible = Path(sortie or charger_config_evaluation()["ci"]["jeu_reference"])
     cible.parent.mkdir(parents=True, exist_ok=True)
-    np.savez_compressed(cible, ids=ids, vecteurs=vecteurs, meta=np.array(json.dumps(meta)))
+    sources = np.array([lg[3] for lg in lignes])
+    np.savez_compressed(cible, ids=ids, vecteurs=vecteurs, sources=sources,
+                        meta=np.array(json.dumps(meta)))
     print(f"{cible} : {len(lignes)} articles du {j} ({modele}), hash {meta['hash_entree']}")
     return 0
 

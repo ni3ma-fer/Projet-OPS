@@ -224,11 +224,86 @@ def test_regrouper_range_les_sujets_dans_les_grands_themes() -> None:
     assert res["metriques"]["part_divers"] == 0.0
 
 
-def test_liste_des_grands_themes_dans_la_config() -> None:
+# --- actualités du jour (version 3.0.0) -------------------------------------------------------
+
+BON_V3 = {"algorithme": "actualites", "nb_articles": 942, "nb_themes": 20, "taille_mediane": 9.0,
+          "part_bruit": 0.755, "silhouette": 0.30, "plus_gros_theme": 0.036, "cohesion_min": 0.83}
+
+
+def test_v3_actualites_acceptees_malgre_le_bruit() -> None:
+    # 75 % des articles hors des actualités : voulu, ce n'est pas un échec
+    r = evaluer_metriques(BON_V3, CFG, mediane_nb_themes=19)
+    assert r["verdict"] == "accepte"
+    assert "part_bruit" not in {s["nom"] for s in r["seuils"]}
+    assert "cohesion_min" in {s["nom"] for s in r["seuils"]}
+
+
+@pytest.mark.parametrize(
+    ("modif", "echec"),
+    [
+        ({"nb_themes": 6}, "nb_themes_min"),            # moins de 10 actualités
+        ({"nb_themes": 35}, "nb_themes_max"),           # plus de 20
+        ({"cohesion_min": 0.6}, "cohesion_min"),        # une actualité mélange des histoires
+        ({"plus_gros_theme": 0.3}, "plus_gros_theme"),
+    ],
+)
+def test_v3_garde_fous_actualites(modif: dict, echec: str) -> None:
+    r = evaluer_metriques({**BON_V3, **modif}, CFG)
+    assert r["verdict"] == "recale"
+    assert echec in r["echecs"]
+
+
+def _jeu_trois_histoires(np):
+    """3 histoires (4 articles, 3 sources chacune) + 1 histoire d'une seule source + 3 isolés."""
+    rng = np.random.default_rng(0)
+    axes = np.eye(8)
+    vecs, articles = [], []
+    for h, nb in ((0, 6), (1, 5), (2, 4)):
+        for k in range(nb):
+            vecs.append(axes[h] + 0.05 * rng.standard_normal(8))
+            articles.append({"id": f"h{h}_{k}", "source": f"src{k % 3}", "titre": f"Histoire {h} n°{k}"})
+    for k in range(4):                                   # bien groupée, mais une seule source
+        vecs.append(axes[3] + 0.05 * rng.standard_normal(8))
+        articles.append({"id": f"solo_{k}", "source": "src0", "titre": "Sujet maison"})
+    for k in range(3):
+        vecs.append(axes[4 + k])
+        articles.append({"id": f"isole_{k}", "source": "src1", "titre": "Isolé"})
+    return articles, np.asarray(vecs, dtype=np.float32)
+
+
+def test_regrouper_actualites_classe_par_sources_puis_taille() -> None:
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("sklearn")
+    articles, vecteurs = _jeu_trois_histoires(np)
+    cfg = {"algorithme": "actualites",
+           "actualites": {"seuil_distance": 0.4, "min_articles": 3, "min_sources": 3, "nb_max": 20},
+           "vectorizer": {"top_n_words": 3}}
+    res = regrouper(articles, vecteurs, [a["titre"] for a in articles], cfg)
+    themes = res["themes"]
+    assert [t["taille"] for t in themes] == [6, 5, 4]          # « Sujet maison » exclu
+    assert [t["topic_num"] for t in themes] == [1, 2, 3]
+    assert all(t["nb_sources"] == 3 for t in themes)
+    assert themes[0]["nom"].startswith("Histoire 0")           # titre de l'article central
+    assert res["metriques"]["nb_themes"] == 3
+    assert res["metriques"]["cohesion_min"] > 0.9
+    assert {a["article_id"] for a in res["affectations"]}.isdisjoint({"solo_0", "isole_0"})
+
+
+def test_regrouper_actualites_garde_les_plus_reprises() -> None:
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("sklearn")
+    articles, vecteurs = _jeu_trois_histoires(np)
+    cfg = {"algorithme": "actualites",
+           "actualites": {"seuil_distance": 0.4, "min_articles": 3, "min_sources": 3, "nb_max": 2},
+           "vectorizer": {}}
+    res = regrouper(articles, vecteurs, [a["id"] for a in articles], cfg)
+    assert [t["taille"] for t in res["themes"]] == [6, 5]
+
+
+def test_config_v3_actualites() -> None:
     from gazette.clustering import charger_config
 
     cfg = charger_config(Path(__file__).parents[1] / "config" / "clustering.yaml")
-    noms = [g["nom"] for g in cfg["grands_themes"]["liste"]]
-    assert 12 <= len(noms) + 1 <= 15                    # + Divers
-    assert len(set(noms)) == len(noms)
-    assert all(g["exemples"] for g in cfg["grands_themes"]["liste"])
+    assert cfg["algorithme"] == "actualites"
+    assert 10 <= cfg["actualites"]["nb_max"] <= 20
+    assert cfg["actualites"]["min_sources"] >= 2
