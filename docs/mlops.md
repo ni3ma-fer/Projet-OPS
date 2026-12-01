@@ -116,3 +116,119 @@ Les trois approches sont lancées sur **exactement les mêmes articles et les m�
 * Les noms de A et B sont calculés par TF-IDF, ceux de C par c-TF-IDF : les noms ne se comparent pas strictement.
 * La durée de C (62 s) inclut la compilation numba d'UMAP au premier appel : ce n'est pas un benchmark.
 * Coût de C : dépendances plus lourdes (torch, UMAP, numba) et plus de complexité que KMeans.
+
+## 7. Évaluer, versionner, déployer (TD 6)
+
+### Le circuit d'une version
+
+```
+PR qui modifie config/clustering.yaml (et incrémente `version`)
+   │  CI « Modèle » : évaluation sur le jeu de la veille + contrôle du numéro de version
+   ▼  recalée → PR rouge, rien ne bouge
+merge dans dev
+   │  le fichier mergé arrive dans le conteneur (volume ./config)
+   ▼
+pipeline, tâche regrouper_themes : la nouvelle version entre au registre comme `candidat`,
+   │  puis un run avec la version en service ET un run avec la candidate, sur les mêmes articles
+   ▼
+tâche evaluer_modele : seuils + dérive → verdict sur chaque run
+   ├─ candidate `accepte` → promue `production`, l'ancienne passe `retiree`, ses thèmes sont publiés
+   ├─ candidate `recale`  → `recalee`, la version en service continue, alerte mail
+   └─ candidate `revue`   → reste `candidat`, un humain décide (`python -m gazette.registre promouvoir`)
+```
+
+Aucun geste manuel entre le merge et la mise en production. Le pipeline ne lit plus les
+paramètres dans le fichier : il lit ceux de la version `production` du registre. Le fichier
+ne décrit que la version **proposée**.
+
+### Les fichiers et les tables
+
+| Quoi | Où |
+|---|---|
+| Seuils bloquants, règle de dérive, relecture, jeu de la CI | `config/evaluation.yaml` |
+| Évaluation (seuils, dérive, verdict), commandes CI / relecture | `src/gazette/evaluation.py` |
+| Registre, promotion, retour arrière | `src/gazette/registre.py` |
+| Enchaînement dans le pipeline | `src/gazette/cycle.py`, tâches `regrouper_themes` → `evaluer_modele` |
+| Verdict de chaque run | `runs_clustering.verdict`, `runs_clustering.evaluation` (détail JSON) |
+| Registre | `versions_modele`, vue `version_en_service`, journal `registre_evenements` |
+| Relectures humaines | `relectures` |
+| CI de promotion | `.github/workflows/modele.yml` |
+| Jeu de la veille pour la CI | `evaluation/jeu-reference.npz` (identifiants + vecteurs, aucun texte) |
+| Fiche modèle | `docs/fiche-modele.md` |
+
+### Les questions qu'on doit pouvoir poser au registre
+
+```sql
+-- Quelle version tourne ce matin, et avec quels paramètres ?
+SELECT version, promue_le, par_qui, parametres FROM version_en_service;
+
+-- Quel run a produit les thèmes en base, avec quel verdict ?
+SELECT r.run_id, r.version_modele, r.verdict, r.nb_themes, r.part_bruit, r.silhouette
+FROM runs_clustering r WHERE r.run_id = (SELECT run_id FROM themes ORDER BY id DESC LIMIT 1);
+
+-- Qui a changé quoi, et pourquoi ?
+SELECT le, version, action, de_statut, vers_statut, par_qui, motif
+FROM registre_evenements ORDER BY le DESC;
+```
+
+En ligne de commande : `docker exec -w /opt/airflow gazette-airflow python -m gazette.registre etat`
+(et `historique`).
+
+### Seuils et dérive
+
+Les seuils ont été choisis à partir des runs du 30/11 (89 à 99 thèmes, 13 à 17 % de bruit,
+silhouette 0,16 à 0,19, plus gros thème 6,8 %), avec une marge pour ne pas recaler une journée
+d'actualité normale. Le détail est dans `config/evaluation.yaml` et `docs/fiche-modele.md`.
+
+**Ce qu'on mesure :** des faits structurels (nombre de thèmes, bruit, thème géant, séparation).
+**Ce qu'on ne mesure pas automatiquement :** qu'un thème a du sens pour un lecteur. Seule la
+relecture humaine le dit (10 articles par relecture, table `relectures`).
+
+**Dérive :** chaque run reçoit des alertes de surveillance (bruit > 20 %, silhouette < 0,15,
+plus gros thème > 10 %, nombre de thèmes à ±50 % de la médiane des 7 jours précédents). Si la
+même alerte revient deux jours de suite (dernier run évalué de la veille), le verdict est
+`revue` : les thèmes sont publiés, une alerte part, et l'équipe décide d'un nouveau réglage
+par une PR.
+
+### Le retour arrière
+
+```bash
+# revenir à la version précédente
+docker exec -w /opt/airflow gazette-airflow python -m gazette.registre retour-arriere \
+    --par "Prénom Nom" --motif "pourquoi"
+# ou vers une version précise
+docker exec -w /opt/airflow gazette-airflow python -m gazette.registre retour-arriere \
+    --vers 1.0.0 --par "Prénom Nom" --motif "pourquoi"
+```
+
+Le run suivant du pipeline utilise la version remise en service. Le fichier
+`config/clustering.yaml` n'est pas modifié : la version qu'il décrit est déjà connue du
+registre (`retiree`), elle n'est donc pas ré-enregistrée. Pour la remettre en service, on
+relance la même commande.
+
+### Ce qui a été exécuté le 01/12/2026 (preuves dans `registre_evenements`)
+
+| Heure (UTC) | Action | Résultat |
+|---|---|---|
+| 09:07 | premier run : `1.0.0` entre au registre comme candidate | — |
+| 09:10 | run `cluster_20261201T090747Z_v1.0.0` : 82 thèmes, bruit 12,6 %, silhouette 0,151 | `accepte`, **1.0.0 promue** |
+| 09:17 | PR simulée : `1.1.0` (`ngram_range: [1, 1]`, noms sans doublon) ; CI locale `ACCEPTE` sur le jeu du 30/11 (842 articles) | 1.1.0 candidate |
+| 09:18 | runs 1.0.0 et 1.1.0 sur les mêmes articles : 85 thèmes chacun | `accepte`, **1.1.0 promue**, 1.0.0 retirée |
+| 09:18 | `retour-arriere` par Naim Fertas | **1.0.0 en service** |
+| 09:19 | run du pipeline : il utilise bien 1.0.0 (`ngram_range: [1, 2]`), 92 thèmes publiés | `accepte` |
+| 09:20 | `retour-arriere` par Naim Fertas | **1.1.0 en service** |
+| 09:21 | candidate volontairement mauvaise `1.2.0` (`min_cluster_size: 80`) : 2 thèmes, le plus gros avec 80 % des articles, silhouette 0,04 | **`recale`** (3 seuils), 0 thème publié, alerte mail envoyée, 1.1.0 continue |
+
+Effet de 1.1.0 sur les noms : `marion / marion wagon / wagon` devient `marion / wagon / fouilles`.
+Le partitionnement est identique (le changement ne touche que le nommage), ce que confirment
+les deux runs du même instant : 85 thèmes, même bruit, même silhouette.
+
+### Limites de ce circuit
+
+* La CI évalue sur **une** journée : un réglage peut passer sur la veille et échouer sur le
+  jour même. Le pipeline le réévalue donc avant de promouvoir.
+* Le jeu de la CI se régénère à la main (`python -m gazette.evaluation exporter-jeu`, dans le
+  conteneur Airflow, puis copie dans `evaluation/`). Au-delà de 7 jours, la CI le signale.
+* Pendant le cycle où une candidate existe, deux runs tournent (environ 2 × 30 s).
+* « Le merge promeut » suppose que le fichier mergé arrive dans le conteneur : en local, via le
+  volume `./config` ; sur l'infra fournie, au prochain déploiement.
