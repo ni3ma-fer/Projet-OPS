@@ -1,4 +1,12 @@
 # Configuration du regroupement thématique (TD 5)
+#
+# Ce fichier décrit la version PROPOSÉE du modèle. La version EN SERVICE est celle que le
+# registre (table versions_modele) marque `production` : le pipeline lit ses paramètres là.
+# Changer un paramètre = une PR qui incrémente `version` ; la CI l'évalue sur le jeu de la
+# veille, et après le merge le pipeline l'enregistre comme candidate puis la promeut si elle
+# passe les seuils de config/evaluation.yaml (voir docs/mlops.md).
+version: "1.1.0"
+
 fenetre_heures: 24
 
 embeddings:
@@ -21,7 +29,7 @@ hdbscan:
   cluster_selection_method: "eom"
 
 vectorizer:
-  ngram_range: [1, 2]
+  ngram_range: [1, 1]   # 1.1.0 : plus de bigrammes, ils doublaient les noms (« marion / marion wagon / wagon »)
   min_df: 1
   top_n_words: 5
   stop_words_fichier: stopwords_fr.txt

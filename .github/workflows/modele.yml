@@ -1,0 +1,39 @@
+# Promotion du modèle par la CI (TD 6).
+#
+# Changer un paramètre du regroupement = une PR. Cette CI évalue la version proposée
+# (config/clustering.yaml) sur le jeu d'articles de la veille (evaluation/jeu-reference.npz)
+# avec les seuils de config/evaluation.yaml. Recalée => la PR est rouge et ne peut pas être
+# mergée (règle de protection de branche). Après le merge, le pipeline enregistre la version
+# comme candidate et la promeut en production si elle passe aussi sur les données du jour.
+name: Modèle
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - config/clustering.yaml
+      - config/evaluation.yaml
+      - config/stopwords_fr.txt
+      - src/gazette/clustering.py
+      - src/gazette/evaluation.py
+      - evaluation/**
+      - .github/workflows/modele.yml
+
+permissions:
+  contents: read
+
+jobs:
+  evaluer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # pour lire config/clustering.yaml de la branche cible
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Installer (torch CPU, pas de CUDA)
+        run: pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[ml]"
+      - name: Évaluer la version proposée sur le jeu de la veille
+        run: python -m gazette.evaluation ci --base "origin/${{ github.base_ref }}"
