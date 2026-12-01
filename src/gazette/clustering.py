@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import statistics
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -263,6 +264,191 @@ def mots_cles_ctfidf(
     return resultat
 
 
+_ELISION = re.compile(r"\b(?:[ldjnmstc]|qu|jusqu|lorsqu|puisqu)['’]", re.IGNORECASE)
+_MAJUSCULE = re.compile(r"\b[A-ZÀÂÄÉÈÊËÎÏÔÖÙÛÜÇ][\w-]{2,}")
+_PREFIXE_TITRE = re.compile(
+    r"^(?:(?:EN DIRECT|DIRECT|LIVE|VIDÉO|VIDEO|PHOTOS?|INFO|ENTRETIEN|PORTRAIT|ÉDITORIAL|"
+    r"EDITORIAL|TRIBUNE|OPINION|SONDAGE|REPORTAGE|DOCUMENT|EXCLUSIF|ANALYSE)\b[\s.:,-]*)+",
+)
+_PREFIXE_LIEU = re.compile(r"^[A-ZÀ-Ý][\w'’ -]{1,30}\.\s+(?=\S)")
+
+
+def entites(texte: str, stop_words: set[str] | None = None) -> set[str]:
+    """Noms propres probables : mots qui commencent par une majuscule (hors mots vides).
+
+    Volontairement simple (pas de modele de NER) : les mots frequents en debut de phrase
+    (« Guerre », « Présidentielle ») sont neutralises ensuite par leur poids IDF.
+    """
+    stop = stop_words or set()
+    mots = _MAJUSCULE.findall(_ELISION.sub(" ", texte or ""))
+    return {m.lower() for m in mots if m.lower() not in stop}
+
+
+def similarite_entites(ents: list[set[str]]) -> Any:
+    """Matrice n x n : Jaccard pondere par l'IDF des noms propres partages.
+
+    Partager « Sánchez » (rare) compte beaucoup ; partager « Présidentielle » (dans
+    60 articles) compte peu. 0 entre deux articles sans nom propre.
+    """
+    import numpy as np
+
+    n = len(ents)
+    vocab: dict[str, int] = {}
+    for e in ents:
+        for mot in e:
+            vocab.setdefault(mot, len(vocab))
+    if not vocab:
+        return np.zeros((n, n), dtype=np.float32)
+    B = np.zeros((n, len(vocab)), dtype=np.float32)
+    for i, e in enumerate(ents):
+        for mot in e:
+            B[i, vocab[mot]] = 1.0
+    idf = np.log((1.0 + n) / (1.0 + B.sum(axis=0))) + 1.0
+    W = B * idf
+    inter = W @ B.T
+    masse = W.sum(axis=1)
+    union = masse[:, None] + masse[None, :] - inter
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sim = np.where(union > 0, inter / union, 0.0)
+    return sim.astype(np.float32)
+
+
+def fusionner_groupes(
+    groupes: list[list[int]], X: Any, ents: list[set[str]], seuil: float, min_communes: int
+) -> list[list[int]]:
+    """Recolle les groupes d'une meme histoire coupee en deux.
+
+    Deux groupes fusionnent si leurs centres sont proches (cosinus >= `seuil`) ET s'ils
+    partagent au moins `min_communes` noms propres « cles » (presents dans au moins la moitie
+    des articles de chaque groupe). Repete jusqu'a ce que plus rien ne fusionne.
+    """
+    import numpy as np
+
+    def cles(idx: list[int]) -> set[str]:
+        compte: dict[str, int] = {}
+        for i in idx:
+            for mot in ents[i]:
+                compte[mot] = compte.get(mot, 0) + 1
+        return {m for m, c in compte.items() if c * 2 >= len(idx)}
+
+    groupes = [list(g) for g in groupes]
+    while True:
+        multi = [k for k, g in enumerate(groupes) if len(g) >= 2]
+        if len(multi) < 2:
+            return groupes
+        centres = np.vstack([X[groupes[k]].mean(axis=0) for k in multi])
+        centres /= np.maximum(np.linalg.norm(centres, axis=1, keepdims=True), 1e-12)
+        sims = centres @ centres.T
+        cle = {k: cles(groupes[k]) for k in multi}
+        meilleur = None
+        for a, b in zip(*np.where(np.triu(sims >= seuil, 1)), strict=True):
+            ka, kb = multi[a], multi[b]
+            if len(cle[ka] & cle[kb]) >= min_communes and (
+                meilleur is None or sims[a, b] > meilleur[0]
+            ):
+                meilleur = (sims[a, b], ka, kb)
+        if meilleur is None:
+            return groupes
+        _, ka, kb = meilleur
+        groupes[ka] = groupes[ka] + groupes[kb]
+        groupes.pop(kb)
+
+
+def nettoyer_titre(titre: str) -> str:
+    """« Savoie. EN DIRECT - Un restaurant… » -> « Un restaurant… »."""
+    t = (titre or "").strip()
+    for _ in range(2):
+        t = _PREFIXE_TITRE.sub("", t).strip()
+        t = _PREFIXE_LIEU.sub("", t).strip()
+    return t[:1].upper() + t[1:] if t else (titre or "")
+
+
+def choisir_titre(articles: list[dict[str, Any]], idx_par_centralite: list[int]) -> tuple[str, int]:
+    """Titre de une : parmi les 5 articles les plus centraux, le premier qui n'est pas un
+    direct, debarrasse de ses prefixes (lieu, rubrique, « VIDÉO »)."""
+    candidats = idx_par_centralite[:5]
+    for i in candidats:
+        brut = articles[i].get("titre") or ""
+        if re.match(r"^\s*(EN DIRECT|DIRECT|LIVE)\b", brut, re.IGNORECASE):
+            continue
+        propre = nettoyer_titre(brut)
+        if 25 <= len(propre) <= 160:
+            return propre, i
+    i = candidats[0]
+    return nettoyer_titre(articles[i].get("titre") or ""), i
+
+
+def proba_meme_histoire(sim: Any, a: float, b: float) -> Any:
+    """P(deux articles racontent la meme histoire | similarite cosinus) : regression
+    logistique ajustee sur les paires annotees (scripts/poc_actualites.py)."""
+    import numpy as np
+
+    return 1.0 / (1.0 + np.exp(-(a * np.asarray(sim) + b)))
+
+
+def score_confiance(X_groupe: Any, cfg: dict[str, float] | None) -> float | None:
+    """Probabilite moyenne, sur toutes les paires d'articles du groupe, qu'ils racontent la
+    meme histoire. 0,95 = sur 100 paires prises dans le groupe, ~95 sont de la meme histoire."""
+    import numpy as np
+
+    if not cfg or "a" not in cfg or len(X_groupe) < 2:
+        return None
+    sims = X_groupe @ X_groupe.T
+    haut = sims[np.triu_indices(len(X_groupe), 1)]
+    return round(float(proba_meme_histoire(haut, float(cfg["a"]), float(cfg["b"])).mean()), 4)
+
+
+def niveau_confiance(score: float, seuils: dict[str, float] | None) -> str | None:
+    """haute / moyenne / faible selon le score de confiance (seuils du POC)."""
+    if not seuils:
+        return None
+    if score >= float(seuils["haute"]):
+        return "haute"
+    if score >= float(seuils["moyenne"]):
+        return "moyenne"
+    return "faible"
+
+
+def grouper_articles(
+    X: Any, ents: list[set[str]] | None, act: dict[str, Any]
+) -> list[list[int]]:
+    """Regroupement hierarchique (lien moyen) sur une distance qui melange :
+
+    * le cosinus des vecteurs (le sens du texte) ;
+    * si `poids_entites` > 0, les noms propres partages (meme personne, meme lieu).
+    Puis, si `fusion` est configuree, recollage des groupes d'une meme histoire.
+    """
+    import numpy as np
+    from sklearn.cluster import AgglomerativeClustering
+
+    n = X.shape[0]
+    if n < 2:
+        return [[i] for i in range(n)]
+    poids = float(act.get("poids_entites", 0.0))
+    if poids > 0 and ents is not None:
+        dist = (1.0 - poids) * (1.0 - X @ X.T) + poids * (1.0 - similarite_entites(ents))
+        dist = np.clip((dist + dist.T) / 2.0, 0.0, None)
+        np.fill_diagonal(dist, 0.0)
+        labels = AgglomerativeClustering(
+            n_clusters=None, metric="precomputed", linkage="average",
+            distance_threshold=float(act["seuil_distance"]),
+        ).fit_predict(dist)
+    else:
+        labels = AgglomerativeClustering(
+            n_clusters=None, metric="cosine", linkage="average",
+            distance_threshold=float(act["seuil_distance"]),
+        ).fit_predict(X)
+    par_groupe: dict[int, list[int]] = {}
+    for i, g in enumerate(labels):
+        par_groupe.setdefault(int(g), []).append(i)
+    groupes = list(par_groupe.values())
+    fusion = act.get("fusion")
+    if fusion and ents is not None:
+        groupes = fusionner_groupes(groupes, X, ents, float(fusion["seuil"]),
+                                    int(fusion.get("noms_propres_communs", 1)))
+    return groupes
+
+
 def regrouper_actualites(
     articles: list[dict[str, Any]],
     matrice: Any,
@@ -271,47 +457,53 @@ def regrouper_actualites(
 ) -> dict[str, Any]:
     """Les actualites du jour (version 3) : des groupes d'articles qui racontent la meme histoire.
 
-    1. Regroupement hierarchique des vecteurs (cosinus, lien moyen) coupe a `seuil_distance` :
-       deux articles ne finissent ensemble que s'ils parlent du meme evenement.
+    1. Regroupement par histoire (`grouper_articles`) : cosinus des vecteurs, melange aux
+       noms propres partages (3.1.0), puis recollage des histoires coupees en deux (3.1.0).
     2. Une actualite = un groupe d'au moins `min_articles` articles venant d'au moins
        `min_sources` sources differentes : c'est ce que plusieurs redactions ont couvert.
     3. Classement par nombre de sources, puis d'articles ; on garde les `nb_max` premieres.
-    Le titre de l'article le plus proche du centre du groupe sert de nom.
+    Nom : un titre de une choisi parmi les articles les plus centraux (`choisir_titre`).
+    Chaque actualite a un niveau de confiance (haute / moyenne / faible) tire de sa cohesion.
     Les autres articles (sujets isoles, peu repris) restent hors des actualites du jour.
+
+    Les noms propres viennent de `article["entites"]` s'il est fourni (jeu de la CI), sinon
+    du titre et de l'extrait.
     """
     import numpy as np
-    from sklearn.cluster import AgglomerativeClustering
 
     act = config["actualites"]
     vec_cfg = config.get("vectorizer") or {}
+    stop = set(vec_cfg.get("stop_words") or [])
     n = len(articles)
     X = np.asarray(matrice, dtype=np.float32)
-    if n >= 2:
+    if n:
         X = X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
-        groupes_bruts = AgglomerativeClustering(
-            n_clusters=None, metric="cosine", linkage="average",
-            distance_threshold=float(act["seuil_distance"]),
-        ).fit_predict(X)
-    else:
-        groupes_bruts = np.arange(n)
+    besoin_entites = float(act.get("poids_entites", 0.0)) > 0 or bool(act.get("fusion"))
+    ents = None
+    if besoin_entites:
+        ents = [
+            set(a["entites"]) if "entites" in a
+            else entites(f"{a.get('titre') or ''} {a.get('extrait') or ''}", stop)
+            for a in articles
+        ]
+    groupes = grouper_articles(X, ents, act)
 
-    par_groupe: dict[int, list[int]] = {}
-    for i, g in enumerate(groupes_bruts):
-        par_groupe.setdefault(int(g), []).append(i)
     candidats = []
-    for idx in par_groupe.values():
+    for idx in groupes:
         sources = {articles[i].get("source") for i in idx} - {None}
         if len(idx) >= int(act["min_articles"]) and len(sources) >= int(act["min_sources"]):
             centre = X[idx].mean(axis=0)
             centre = centre / (np.linalg.norm(centre) or 1.0)
             sims = X[idx] @ centre
+            ordre = [idx[k] for k in np.argsort(-sims, kind="stable")]
             candidats.append({
                 "idx": idx,
                 "nb_sources": len(sources),
                 "cohesion": round(float(sims.mean()), 4),
-                "central": idx[int(np.argmax(sims))],
+                "score_confiance": score_confiance(X[idx], act.get("confiance")),
+                "ordre": ordre,
             })
-    candidats.sort(key=lambda c: (-c["nb_sources"], -len(c["idx"]), articles[c["central"]]["id"]))
+    candidats.sort(key=lambda c: (-c["nb_sources"], -len(c["idx"]), articles[c["ordre"][0]]["id"]))
     retenus = candidats[: int(act["nb_max"])]
 
     labels = [-1] * n
@@ -323,16 +515,24 @@ def regrouper_actualites(
 
     themes, affectations = [], []
     for rang, c in enumerate(retenus, start=1):
-        central = articles[c["central"]]
         mc = mots.get(rang) or [f"actualite_{rang}"]
+        if act.get("titre_de_une"):
+            titre, i_titre = choisir_titre(articles, c["ordre"])
+        else:
+            i_titre = c["ordre"][0]
+            titre = articles[i_titre].get("titre") or ""
         themes.append({
             "topic_num": rang,
-            "nom": central.get("titre") or " / ".join(mc[:3]),
+            "nom": titre or " / ".join(mc[:3]),
             "mots_cles": mc,
             "taille": len(c["idx"]),
             "nb_sources": c["nb_sources"],
             "cohesion": c["cohesion"],
-            "article_central": central["id"],
+            "score_confiance": c["score_confiance"],
+            "confiance": (niveau_confiance(c["score_confiance"], act.get("confiance"))
+                          if c["score_confiance"] is not None else None),
+            "article_central": articles[c["ordre"][0]]["id"],
+            "article_titre": articles[i_titre]["id"],
         })
         centre = X[c["idx"]].mean(axis=0)
         centre = centre / (np.linalg.norm(centre) or 1.0)
@@ -344,6 +544,8 @@ def regrouper_actualites(
     tailles = [t["taille"] for t in themes]
     metriques["plus_gros_theme"] = round(max(tailles) / n, 4) if tailles else None
     metriques["cohesion_min"] = min((t["cohesion"] for t in themes), default=None)
+    scores = [t["score_confiance"] for t in themes if t["score_confiance"] is not None]
+    metriques["confiance_moyenne"] = round(sum(scores) / len(scores), 4) if scores else None
     metriques["nb_candidats"] = len(candidats)
     return {"metriques": metriques, "themes": themes, "affectations": affectations}
 
@@ -519,36 +721,117 @@ def regrouper_et_tracer(
     }
 
 
+def relier_actualites(
+    nouvelles: list[dict[str, Any]],
+    anciennes: list[dict[str, Any]],
+    recouvrement_min: float = 0.3,
+    mots_cles_min: float = 0.4,
+) -> dict[int, dict[str, Any]]:
+    """Relie chaque actualite du run a une actualite deja publiee (suivi d'un run a l'autre).
+
+    `nouvelles` : {topic_num, articles (set), mots_cles}
+    `anciennes` : {suivi_id, premiere_vue, taille, articles (set), mots_cles}, la plus
+    recente d'abord. Deux actualites sont la meme histoire si elles partagent assez
+    d'articles (recouvrement = communs / plus petit des deux, utile dans la journee) ou assez
+    de mots-cles (Jaccard, utile d'un jour a l'autre quand les articles ont change).
+    Chaque ancienne ne sert qu'une fois ; les meilleurs scores sont servis d'abord.
+    """
+    scores = []
+    for n in nouvelles:
+        for k, a in enumerate(anciennes):
+            communs = len(n["articles"] & a["articles"])
+            recouvrement = communs / max(min(len(n["articles"]), len(a["articles"])), 1)
+            mn, ma = set(n["mots_cles"]), set(a["mots_cles"])
+            jaccard = len(mn & ma) / len(mn | ma) if mn | ma else 0.0
+            if recouvrement >= recouvrement_min or jaccard >= mots_cles_min:
+                scores.append((max(recouvrement, jaccard), -k, n["topic_num"], k))
+    liens: dict[int, dict[str, Any]] = {}
+    prises: set[int] = set()
+    for _score, _r, topic, k in sorted(scores, reverse=True):
+        if topic in liens or k in prises:
+            continue
+        a = anciennes[k]
+        liens[topic] = {"suivi_id": a["suivi_id"], "premiere_vue": a["premiere_vue"],
+                        "taille_precedente": a["taille"]}
+        prises.add(k)
+    return liens
+
+
+def _actualites_precedentes(cur: Any, run_id: str, heures: int = 72) -> list[dict[str, Any]]:
+    """Dernier etat de chaque actualite publiee (runs v3) des `heures` precedentes."""
+    cur.execute(
+        """
+        SELECT DISTINCT ON (COALESCE(t.suivi_id, 'A' || t.id))
+               COALESCE(t.suivi_id, 'A' || t.id), COALESCE(t.premiere_vue, r.execute_le),
+               t.taille, t.mots_cles,
+               ARRAY(SELECT at.article_id FROM articles_themes at WHERE at.theme_id = t.id)
+        FROM themes t JOIN runs_clustering r ON r.run_id = t.run_id
+        WHERE t.nb_sources IS NOT NULL AND t.run_id <> %s
+          AND r.execute_le > (SELECT execute_le FROM runs_clustering WHERE run_id = %s)
+                             - make_interval(hours => %s)
+        ORDER BY COALESCE(t.suivi_id, 'A' || t.id), t.id DESC
+        """,
+        (run_id, run_id, heures),
+    )
+    lignes = [
+        {"suivi_id": s, "premiere_vue": p, "taille": n, "mots_cles": m or [], "articles": set(a)}
+        for s, p, n, m, a in cur.fetchall()
+    ]
+    return sorted(lignes, key=lambda x: x["premiere_vue"], reverse=True)
+
+
 def publier_themes(conn: Connection, run_id: str) -> int:
     """Copie les themes et affectations d'un run (artefacts) dans themes / articles_themes.
 
+    Pour les actualites (v3), chaque actualite est reliee a celle qu'elle continue
+    (`relier_actualites`) : meme `suivi_id`, meme date de premiere apparition.
     Idempotent : un run deja publie n'est pas reecrit. Renvoie le nombre de themes publies.
     """
     with conn.transaction(), conn.cursor() as cur:
         cur.execute("SELECT 1 FROM themes WHERE run_id = %s LIMIT 1", (run_id,))
         if cur.fetchone():
             return 0
-        cur.execute("SELECT artefacts FROM runs_clustering WHERE run_id = %s", (run_id,))
+        cur.execute("SELECT artefacts, execute_le FROM runs_clustering WHERE run_id = %s",
+                    (run_id,))
         ligne = cur.fetchone()
         if ligne is None:
             raise ValueError(f"run inconnu : {run_id}")
-        artefacts = ligne[0] or {}
+        artefacts, execute_le = ligne[0] or {}, ligne[1]
+        themes = artefacts.get("themes", [])
+        affectations = artefacts.get("affectations", [])
+
+        liens: dict[int, dict[str, Any]] = {}
+        if any(th.get("nb_sources") is not None for th in themes):
+            articles_de: dict[int, set] = {}
+            for aff in affectations:
+                articles_de.setdefault(aff["topic_num"], set()).add(aff["article_id"])
+            nouvelles = [{"topic_num": th["topic_num"], "mots_cles": th["mots_cles"],
+                          "articles": articles_de.get(th["topic_num"], set())} for th in themes]
+            liens = relier_actualites(nouvelles, _actualites_precedentes(cur, run_id))
+
         ids_theme: dict[int, int] = {}
-        for th in artefacts.get("themes", []):
+        for th in themes:
+            lien = liens.get(th["topic_num"])
+            actu = th.get("nb_sources") is not None
             cur.execute(
                 """
                 INSERT INTO themes (run_id, topic_num, nom, mots_cles, taille, grand_theme,
                                     similarite_grand_theme, nb_sources, cohesion,
-                                    article_central)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                    article_central, confiance, score_confiance, suivi_id,
+                                    premiere_vue, taille_precedente)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (run_id, th["topic_num"], th["nom"], th["mots_cles"], th["taille"],
                  th.get("grand_theme"), th.get("similarite_grand_theme"),
-                 th.get("nb_sources"), th.get("cohesion"), th.get("article_central")),
+                 th.get("nb_sources"), th.get("cohesion"), th.get("article_central"),
+                 th.get("confiance"), th.get("score_confiance"),
+                 lien["suivi_id"] if lien else (f"{run_id}#{th['topic_num']}" if actu else None),
+                 lien["premiere_vue"] if lien else (execute_le if actu else None),
+                 lien["taille_precedente"] if lien else None),
             )
             ids_theme[th["topic_num"]] = cur.fetchone()[0]
-        for aff in artefacts.get("affectations", []):
+        for aff in affectations:
             cur.execute(
                 """
                 INSERT INTO articles_themes (article_id, theme_id, run_id, probabilite)

@@ -26,10 +26,13 @@ def charger_encodeur_st(modele: str, batch_size: int = 32) -> tuple[EncodeurFn, 
     st = SentenceTransformer(modele)
     numero = getattr(sentence_transformers, "__version__", VERSION_INCONNUE)
     version = f"sentence-transformers=={numero}"
+    # Les modeles E5 attendent un prefixe ("query: " pour comparer des textes entre eux).
+    prefixe = "query: " if "e5" in modele.lower() else ""
 
     def _encoder(textes: list[str]) -> list[list[float]]:
         if not textes:
             return []
+        textes = [prefixe + t for t in textes]
         vecs = st.encode(textes, batch_size=batch_size, show_progress_bar=False)
         return [v.tolist() for v in vecs]
 

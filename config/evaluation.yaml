@@ -32,6 +32,9 @@ seuils_actualites:
   plus_gros_theme_max: 0.10    # au-delà, plusieurs histoires ont fusionné
   silhouette_min: 0.05
   cohesion_min: 0.75           # chaque actualité : articles proches de leur centre (cosinus)
+  # 3.1.0+ (ignoré pour un run sans score de confiance, comme la 3.0.0) : moyenne des scores
+  # de confiance des actualités. POC : 0,80 à 0,85 sur les 29/11, 30/11 et 01/12.
+  confiance_moyenne_min: 0.65
 
 # Dérive : la presse change tous les jours, les métriques bougent.
 # Une alerte de dérive n'est pas bloquante seule. Si la même alerte revient
@@ -50,6 +53,7 @@ derive:
   surveillance_actualites:
     plus_gros_theme_max: 0.08
     cohesion_min: 0.80
+    confiance_moyenne_min: 0.75
     variation_nb_themes_max: 0.30
 
 # Relecture humaine d'un échantillon d'articles du run en service.

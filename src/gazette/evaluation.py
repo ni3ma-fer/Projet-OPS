@@ -66,9 +66,13 @@ def verifier_seuils(m: dict[str, Any], seuils: dict[str, Any]) -> list[dict[str,
         ("plus_gros_theme", "plus_gros_theme", "plus_gros_theme_max", "max"),
         ("silhouette", "silhouette", "silhouette_min", "min"),
         ("cohesion_min", "cohesion_min", "cohesion_min", "min"),
+        ("confiance_moyenne", "confiance_moyenne", "confiance_moyenne_min", "min"),
     ]
+    # métriques qu'une version plus ancienne ne calcule pas : pas de seuil si absentes
+    facultatives = {"confiance_moyenne"}
     lignes = [ligne(nom, m.get(met), seuils[cle], sens)
-              for nom, met, cle, sens in regles if cle in seuils]
+              for nom, met, cle, sens in regles
+              if cle in seuils and (met not in facultatives or m.get(met) is not None)]
     # Grands thèmes (version 2+) : seuils appliqués seulement aux runs qui en ont, pour qu'un
     # retour arrière vers une version 1.x reste évaluable.
     if m.get("nb_grands_themes") is not None:
@@ -96,6 +100,7 @@ def alertes_derive(
         ("part_divers", "part_divers_max", "max"),
         ("plus_gros_grand_theme", "plus_gros_grand_theme_max", "max"),
         ("cohesion_min", "cohesion_min", "min"),
+        ("confiance_moyenne", "confiance_moyenne_min", "min"),
     ):
         v = m.get(met)
         if v is None or cle not in surveillance:
@@ -156,7 +161,7 @@ def evaluer_metriques(
         "metriques": {k: m.get(k) for k in (
             "nb_articles", "nb_themes", "taille_mediane", "part_bruit", "silhouette",
             "plus_gros_theme", "nb_grands_themes", "plus_gros_grand_theme", "part_divers",
-            "cohesion_min", "algorithme")},
+            "cohesion_min", "confiance_moyenne", "algorithme")},
         "seuils": seuils,
         "echecs": [s["nom"] for s in echecs],
         "derive": {
@@ -248,9 +253,11 @@ def evaluer_run(conn, run_id: str, cfg: dict[str, Any] | None = None) -> dict[st
     themes = (artefacts or {}).get("themes", [])
     tailles = [t["taille"] for t in themes]
     cohesions = [t["cohesion"] for t in themes if t.get("cohesion") is not None]
+    scores = [t["score_confiance"] for t in themes if t.get("score_confiance") is not None]
     m = {
         "algorithme": algorithme,
         "cohesion_min": min(cohesions) if cohesions else None,
+        "confiance_moyenne": round(sum(scores) / len(scores), 4) if scores else None,
         "nb_articles": nb_articles,
         "nb_themes": nb_themes,
         "taille_mediane": taille_mediane,
@@ -327,9 +334,12 @@ def verifier_version(cfg: dict[str, Any], cfg_base: dict[str, Any] | None) -> st
     return None
 
 
-def charger_jeu(chemin: Path) -> tuple[list[str], Any, dict[str, Any], list[str | None]]:
-    """Identifiants, vecteurs, métadonnées et source de chaque article (None si le jeu est
-    antérieur à la v3 : les actualités, qui comptent les sources, n'y trouveront rien)."""
+def charger_jeu(chemin: Path) -> tuple[list[str], Any, dict[str, Any], list[str | None], Any]:
+    """Identifiants, vecteurs, métadonnées, source et noms propres de chaque article.
+
+    Source : None si le jeu est antérieur à la v3 (les actualités, qui comptent les sources,
+    n'y trouveront rien). Noms propres : None si le jeu est antérieur à la 3.1.0.
+    """
     import numpy as np
 
     with np.load(chemin, allow_pickle=False) as npz:
@@ -337,7 +347,8 @@ def charger_jeu(chemin: Path) -> tuple[list[str], Any, dict[str, Any], list[str 
         vecteurs = npz["vecteurs"].astype(np.float32)
         meta = json.loads(str(npz["meta"]))
         sources = [str(x) for x in npz["sources"]] if "sources" in npz else [None] * len(ids)
-    return ids, vecteurs, meta, sources
+        ents = [json.loads(str(x)) for x in npz["entites"]] if "entites" in npz else None
+    return ids, vecteurs, meta, sources, ents
 
 
 def commande_ci(base: str | None, jeu: str | None) -> int:
@@ -354,7 +365,7 @@ def commande_ci(base: str | None, jeu: str | None) -> int:
         code = 1
 
     chemin = Path(jeu or cfg_eval["ci"]["jeu_reference"])
-    ids, vecteurs, meta, sources = charger_jeu(chemin)
+    ids, vecteurs, meta, sources, ents = charger_jeu(chemin)
     age = (datetime.now(timezone.utc).date() - date.fromisoformat(meta["jour"])).days
     sortie += [
         f"* version proposée : `{cfg.get('version')}`",
@@ -371,6 +382,9 @@ def commande_ci(base: str | None, jeu: str | None) -> int:
 
     if code == 0 or meta["modele"] == cfg["embeddings"]["modele"]:
         articles = [{"id": i, "source": s} for i, s in zip(ids, sources, strict=True)]
+        if ents is not None:
+            for a, e in zip(articles, ents, strict=True):
+                a["entites"] = e
         res = regrouper(articles, vecteurs, ids, cfg)
         m = {"nb_articles": len(ids), "algorithme": cfg.get("algorithme"), **res["metriques"]}
         # pas d'historique en CI : seuls les garde-fous comptent
@@ -381,11 +395,13 @@ def commande_ci(base: str | None, jeu: str | None) -> int:
             if t.get("grand_theme"):
                 par_gt.setdefault(t["grand_theme"], []).append(t["taille"])
         if cfg.get("algorithme") == "actualites" and res["themes"]:
-            sortie += ["", "| Rang | Sources | Articles | Cohésion | Article central |",
-                       "|---:|---:|---:|---:|---|"]
+            sortie += ["", "| Rang | Sources | Articles | Cohésion | Confiance | Article central |",
+                       "|---:|---:|---:|---:|---|---|"]
             for t in res["themes"]:
+                conf = (f"{t['confiance']} ({t['score_confiance']:.2f})"
+                        if t.get("score_confiance") is not None else "—")
                 sortie.append(f"| {t['topic_num']} | {t['nb_sources']} | {t['taille']} | "
-                              f"{t['cohesion']:.2f} | `{t['article_central']}` |")
+                              f"{t['cohesion']:.2f} | {conf} | `{t['article_central']}` |")
             sortie.append("")
         if par_gt:
             sortie += ["", "| Grand thème | Sujets | Articles |", "|---|---:|---:|"]
@@ -412,8 +428,8 @@ def commande_exporter_jeu(sortie: str | None, jour: str | None) -> int:
     """Articles propres d'une journée (la veille, heure de Paris) et leurs vecteurs.
 
     Les vecteurs viennent du cache `embeddings` ; ceux qui manquent sont calculés (et mis en
-    cache). Le jeu contient les identifiants, les vecteurs et le nom de la source de chaque
-    article (les actualités comptent les sources), aucun texte d'article.
+    cache). Le jeu contient les identifiants, les vecteurs, la source et les noms propres
+    (mots à majuscule, en minuscules) de chaque article ; aucun titre ni extrait.
     """
     import numpy as np
 
@@ -440,7 +456,11 @@ def commande_exporter_jeu(sortie: str | None, jour: str | None) -> int:
         vecteurs_par_id, _stats = obtenir_embeddings(
             conn, articles, modele, batch_size=int(cfg["embeddings"].get("batch_size", 32))
         )
-    lignes = [(a["id"], a["titre"], vecteurs_par_id[a["id"]], a["source"]) for a in articles]
+    from gazette.clustering import entites
+
+    stop = set(cfg["vectorizer"].get("stop_words") or [])
+    lignes = [(a["id"], a["titre"], vecteurs_par_id[a["id"]], a["source"],
+               sorted(entites(f"{a['titre']} {a['extrait']}", stop))) for a in articles]
     if not lignes:
         print(f"aucun article vectorisé avec {modele} le {j}", file=sys.stderr)
         return 1
@@ -456,8 +476,9 @@ def commande_exporter_jeu(sortie: str | None, jour: str | None) -> int:
     cible = Path(sortie or charger_config_evaluation()["ci"]["jeu_reference"])
     cible.parent.mkdir(parents=True, exist_ok=True)
     sources = np.array([lg[3] for lg in lignes])
+    noms_propres = np.array([json.dumps(lg[4], ensure_ascii=False) for lg in lignes])
     np.savez_compressed(cible, ids=ids, vecteurs=vecteurs, sources=sources,
-                        meta=np.array(json.dumps(meta)))
+                        entites=noms_propres, meta=np.array(json.dumps(meta)))
     print(f"{cible} : {len(lignes)} articles du {j} ({modele}), hash {meta['hash_entree']}")
     return 0
 

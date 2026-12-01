@@ -5,12 +5,13 @@
 # Changer un paramètre = une PR qui incrémente `version` ; la CI l'évalue sur le jeu de la
 # veille, et après le merge le pipeline l'enregistre comme candidate puis la promeut si elle
 # passe les seuils de config/evaluation.yaml (voir docs/mlops.md).
-version: "3.0.0"   # 2.x : grands thèmes (classement) ; 3.0.0 : les actualités du jour (événements)
+version: "3.2.0"   # 3.0.0 : actualités du jour ; 3.1.0 : modèle E5, titre de une, confiance (POC) ; 3.2.0 : 15 actualités
 
 fenetre_heures: 24
 
 embeddings:
-  modele: "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+  # 3.1.0 : E5 sépare mieux les histoires (POC : F1 0,94 contre 0,89 pour MiniLM).
+  modele: "intfloat/multilingual-e5-base"
   batch_size: 32
 
 # 3.0.0 : « actualites ». Les versions 1.x et 2.x (bertopic) restent dans le registre et le
@@ -24,11 +25,27 @@ algorithme: "actualites"
 #    à 0,55 des histoires différentes fusionnent (cohésion 0,72, « Présidentielle 2027 »
 #    avale 68 articles sur plusieurs événements) ;
 #  * 3 sources minimum : une histoire reprise par une seule rédaction n'est pas « l'actualité ».
+# 3.1.0 : réglages choisis par le POC (scripts/poc_actualites.py, docs/poc-actualites.md),
+# sur 180 paires d'articles annotées « même histoire » ou non.
 actualites:
-  seuil_distance: 0.40   # distance cosinus max (lien moyen) entre deux articles d'un groupe
+  # Distance cosinus max (lien moyen). E5 a son échelle à lui : ses vecteurs sont tous très
+  # proches (cosinus 0,75 à 1), d'où un seuil bien plus petit que pour MiniLM (0,40).
+  # POC : 0,12 à 0,14 -> F1 0,94 ; 0,16 -> 0,86 (des histoires fusionnent).
+  seuil_distance: 0.13
   min_articles: 3
   min_sources: 3
-  nb_max: 20             # on garde les 20 plus reprises
+  nb_max: 15             # 3.2.0 : les 15 plus reprises (20 avant), demande de l'équipe
+  titre_de_une: true     # titre sans « EN DIRECT », sans préfixe de lieu ou de rubrique
+  # Pas de mélange avec les noms propres ni de fusion des groupes : testés par le POC, ils
+  # n'améliorent pas le F1 (poids_entites, fusion : voir clustering.grouper_articles).
+  # Confiance : P(deux articles = même histoire) = 1 / (1 + exp(-(a × cosinus + b))),
+  # régression logistique sur les paires annotées ; 50 % à cosinus 0,882.
+  # Score d'une actualité = moyenne de cette probabilité sur toutes ses paires d'articles.
+  confiance:
+    a: 105.75
+    b: -93.31
+    haute: 0.90          # POC : 31 paires annotées sur 31 justes
+    moyenne: 0.75        # POC : 23 sur 26 ; en dessous (faible) : 12 sur 14
 
 vectorizer:   # mots-clés de chaque actualité (c-TF-IDF)
   top_n_words: 5
