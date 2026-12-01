@@ -224,11 +224,54 @@ def test_regrouper_range_les_sujets_dans_les_grands_themes() -> None:
     assert res["metriques"]["part_divers"] == 0.0
 
 
-def test_liste_des_grands_themes_dans_la_config() -> None:
+def test_config_sans_liste_fixe_de_themes() -> None:
     from gazette.clustering import charger_config
 
     cfg = charger_config(Path(__file__).parents[1] / "config" / "clustering.yaml")
-    noms = [g["nom"] for g in cfg["grands_themes"]["liste"]]
-    assert 12 <= len(noms) + 1 <= 15                    # + Divers
-    assert len(set(noms)) == len(noms)
-    assert all(g["exemples"] for g in cfg["grands_themes"]["liste"])
+    assert "grands_themes" not in cfg                   # 3.0.0 : les themes viennent du regroupement
+    assert 12 <= cfg["affichage"]["nb_themes"] <= 15
+
+
+def test_regrouper_affiche_les_plus_gros_sujets() -> None:
+    np = pytest.importorskip("numpy")
+    articles = [{"id": f"a{i}"} for i in range(12)]
+    vecteurs = np.vstack([np.tile([1.0, 0.0], (6, 1)), np.tile([0.0, 1.0], (4, 1)),
+                          np.tile([1.0, 1.0], (2, 1))])
+
+    def faux_clusterer(textes, matrice, cfg):
+        return [0] * 6 + [1] * 4 + [2] * 2, [1.0] * 12, {0: ["a"], 1: ["b"], 2: ["c"]}
+
+    res = regrouper(articles, vecteurs, [a["id"] for a in articles],
+                    {"affichage": {"nb_themes": 2}}, faux_clusterer)
+    par_rang = {t["rang"]: t for t in res["themes"]}
+    assert [par_rang[r]["taille"] for r in (1, 2, 3)] == [6, 4, 2]
+    assert [t["affiche"] for t in res["themes"]] == [True, True, False]
+    assert all("grand_theme" not in t for t in res["themes"])
+
+
+def test_regrouper_ecarte_les_sujets_fourre_tout() -> None:
+    np = pytest.importorskip("numpy")
+    articles = [{"id": f"a{i}"} for i in range(10)]
+    # sujet 0 : 6 articles dans des directions opposees (fourre-tout), sujet 1 : 4 articles proches
+    fourre_tout = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0], [1.0, 0.0], [-1.0, 0.0]]
+    vecteurs = np.vstack([np.array(fourre_tout), np.tile([0.0, 1.0], (4, 1))])
+
+    def faux_clusterer(textes, matrice, cfg):
+        return [0] * 6 + [1] * 4, [1.0] * 10, {0: ["a"], 1: ["b"]}
+
+    res = regrouper(articles, vecteurs, [a["id"] for a in articles],
+                    {"affichage": {"nb_themes": 15, "cohesion_min": 0.68}}, faux_clusterer)
+    par_nom = {t["topic_num"]: t for t in res["themes"]}
+    assert par_nom[0]["cohesion"] < 0.68 <= par_nom[1]["cohesion"]
+    assert par_nom[0]["affiche"] is False and par_nom[1]["affiche"] is True
+    assert par_nom[1]["rang"] == 1                      # le plus petit mais cohesif passe devant
+    assert res["metriques"]["nb_themes_affiches"] == 1
+
+
+def test_seuil_nb_themes_affiches() -> None:
+    ok = verifier_seuils({**BON, "nb_themes_affiches": 15}, CFG["seuils"])
+    assert all(s["ok"] for s in ok)
+    ko = verifier_seuils({**BON, "nb_themes_affiches": 3}, CFG["seuils"])
+    assert [s["nom"] for s in ko if not s["ok"]] == ["nb_themes_affiches"]
+    # un run sans cette metrique (1.x, 2.x) n'est pas juge dessus
+    assert "nb_themes_affiches" not in {s["nom"] for s in verifier_seuils(BON, CFG["seuils"])}

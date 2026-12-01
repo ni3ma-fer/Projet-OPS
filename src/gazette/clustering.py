@@ -283,6 +283,35 @@ def regrouper(
         round(max(tailles.values()) / len(articles), 4) if tailles and articles else None
     )
 
+    # Cohesion d'un sujet : similarite cosinus moyenne de ses articles avec son centre.
+    # Haute = une histoire precise ; basse = fourre-tout (plusieurs histoires melangees).
+    if themes:
+        import numpy as np
+
+        vecs = np.asarray(matrice, dtype=np.float32)
+        for t in themes:
+            v = vecs[[i for i, lbl in enumerate(labels) if lbl == t["topic_num"]]]
+            v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
+            centre = v.mean(axis=0)
+            centre = centre / max(float(np.linalg.norm(centre)), 1e-12)
+            t["cohesion"] = round(float((v @ centre).mean()), 4)
+
+    # Les themes du jour : parmi les sujets assez cohesifs (`affichage.cohesion_min`), les
+    # `affichage.nb_themes` plus gros (0 ou absent : pas de limite). Rien n'est ecrit a
+    # l'avance : le classement change avec les articles du jour.
+    aff = config.get("affichage") or {}
+    nb_affiches = int(aff.get("nb_themes", 0))
+    cohesion_min = aff.get("cohesion_min")
+
+    def assez_cohesif(th: dict[str, Any]) -> bool:
+        return cohesion_min is None or th["cohesion"] >= float(cohesion_min)
+
+    ordre = sorted(themes, key=lambda x: (not assez_cohesif(x), -x["taille"], x["topic_num"]))
+    for rang, t in enumerate(ordre, 1):
+        t["rang"] = rang
+        t["affiche"] = assez_cohesif(t) and (nb_affiches <= 0 or rang <= nb_affiches)
+    metriques["nb_themes_affiches"] = sum(1 for t in themes if t["affiche"])
+
     gt_cfg = config.get("grands_themes") or {}
     if gt_cfg.get("liste") and themes:
         import numpy as np
@@ -420,12 +449,13 @@ def publier_themes(conn: Connection, run_id: str) -> int:
             cur.execute(
                 """
                 INSERT INTO themes (run_id, topic_num, nom, mots_cles, taille, grand_theme,
-                                    similarite_grand_theme)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                                    similarite_grand_theme, rang, affiche, cohesion)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (run_id, th["topic_num"], th["nom"], th["mots_cles"], th["taille"],
-                 th.get("grand_theme"), th.get("similarite_grand_theme")),
+                 th.get("grand_theme"), th.get("similarite_grand_theme"),
+                 th.get("rang"), th.get("affiche", True), th.get("cohesion")),
             )
             ids_theme[th["topic_num"]] = cur.fetchone()[0]
         for aff in artefacts.get("affectations", []):

@@ -13,6 +13,9 @@ seuils:
   part_bruit_max: 0.35         # « pas 80 % de bruit » : on perd plus d'un article sur trois
   plus_gros_theme_max: 0.15    # « pas un seul thème géant » : part des articles du plus gros thème
   silhouette_min: 0.05         # séparation minimale des thèmes (cosinus, hors bruit)
+  # Édition (version 3.0.0+, ignoré pour un run qui n'en a pas) : le professeur demande
+  # 12 à 15 thèmes ; 10 laisse une marge quand les fourre-tout sont écartés (3.1.0).
+  nb_themes_affiches_min: 10
   # Grands thèmes (version 2.0.0+, ignorés pour un run qui n'en a pas) :
   # « 12 à 15 thèmes » demandés ; la liste en compte 13 + Divers.
   nb_grands_themes_min: 8      # moins : la journée n'est pas couverte (ou un thème avale tout)

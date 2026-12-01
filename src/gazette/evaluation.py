@@ -76,6 +76,10 @@ def verifier_seuils(m: dict[str, Any], seuils: dict[str, Any]) -> list[dict[str,
                   seuils["plus_gros_grand_theme_max"], "max"),
             ligne("part_divers", m.get("part_divers"), seuils["part_divers_max"], "max"),
         ]
+    # Edition (version 3+) : assez de thèmes affichés, une fois les fourre-tout écartés.
+    if m.get("nb_themes_affiches") is not None:
+        lignes.append(ligne("nb_themes_affiches", m["nb_themes_affiches"],
+                            seuils["nb_themes_affiches_min"], "min"))
     return lignes
 
 
@@ -143,7 +147,8 @@ def evaluer_metriques(
         "verdict": decider(echecs, persistantes),
         "metriques": {k: m.get(k) for k in (
             "nb_articles", "nb_themes", "taille_mediane", "part_bruit", "silhouette",
-            "plus_gros_theme", "nb_grands_themes", "plus_gros_grand_theme", "part_divers")},
+            "plus_gros_theme", "nb_grands_themes", "plus_gros_grand_theme", "part_divers",
+            "nb_themes_affiches")},
         "seuils": seuils,
         "echecs": [s["nom"] for s in echecs],
         "derive": {
@@ -234,6 +239,9 @@ def evaluer_run(conn, run_id: str, cfg: dict[str, Any] | None = None) -> dict[st
         "plus_gros_theme": round(max(tailles) / nb_articles, 4) if tailles and nb_articles else None,
         **metriques_grands_themes((artefacts or {}).get("themes", [])),
     }
+    affiches = [t.get("affiche") for t in (artefacts or {}).get("themes", []) if "affiche" in t]
+    if affiches:
+        m["nb_themes_affiches"] = sum(1 for a in affiches if a)
     historique = historique_jours(conn, execute_le, int(cfg["derive"]["historique_jours"]))
     mediane, consecutifs = contexte_derive(historique, execute_le.date())
     resultat = evaluer_metriques(m, cfg, mediane, consecutifs)
@@ -427,7 +435,7 @@ COLONNES_RELECTURE = ["run_id", "article_id", "source", "titre", "theme", "bien_
 
 
 def commande_echantillon(sortie: str | None, graine: int | None) -> int:
-    """Tire N articles au hasard parmi les thèmes du run en service, à relire à la main."""
+    """Tire N articles au hasard parmi les thèmes affichés du run en service, à relire à la main."""
     from gazette.db import connexion
 
     n = int(charger_config_evaluation()["relecture"]["taille_echantillon"])
@@ -444,7 +452,8 @@ def commande_echantillon(sortie: str | None, graine: int | None) -> int:
             FROM articles_themes at
             JOIN themes t ON t.id = at.theme_id
             JOIN articles_propres a ON a.id = at.article_id
-            WHERE at.run_id = %s ORDER BY at.article_id
+            WHERE at.run_id = %s AND t.affiche IS NOT FALSE   -- themes de l edition seulement
+            ORDER BY at.article_id
             """,
             (run_id,),
         )

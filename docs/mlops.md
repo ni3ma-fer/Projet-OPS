@@ -72,7 +72,7 @@ Les titres d'un thème : jointure `articles_themes` → `themes` → `articles_p
 
 ## 4. Relecture manuelle (journée du 30/11/2026)
 
-Relecture de 4 thèmes (titres lus un par un). **À compléter avec une deuxième journée.**
+Relecture de 4 thèmes (titres lus un par un). Une deuxième journée est relue en section 4 bis.
 
 **Ce qui est bon**
 * `fouilles / marion / wagon` : 8 titres sur 8 sur la même affaire (cold case, fouilles dans le Lot-et-Garonne), 7 sources différentes.
@@ -85,6 +85,22 @@ Relecture de 4 thèmes (titres lus un par un). **À compléter avec une deuxièm
 * Noms redondants (`sarkozy / nicolas sarkozy / nicolas`). *Hypothèse :* `ngram_range: [1, 2]` retient le mot en unigramme et en bigramme.
 * Noms incomplets : « législatives » absent du thème espagnol. *Hypothèse :* c-TF-IDF retient les mots les plus distinctifs par rapport aux autres thèmes, pas les plus fréquents.
 * Intrus isolés dans des thèmes cohérents (un article sur des joueuses de football en Bretagne dans le thème Dupont). *Hypothèse :* proximité thématique générale (« sport »).
+
+## 4 bis. Relecture manuelle (journée du 01/12/2026)
+
+Relecture de la liste des sujets du run publié le 01/12 (109 sujets rangés dans 14 grands thèmes, Divers compris) et d'un échantillon de 10 articles tirés au hasard (commandes `echantillon` et `relecture`, table `relectures`).
+
+**Ce qui est bon**
+* `grève / salaires / mobilisation` (29 articles, similarité 0,81) dans Social et travail, `lisnard / présidentielle / david` (52, 0,74) dans Politique, `bleus / afrique / équipe` (0,73) dans Sport.
+* `espagne / droite / législatives` (48 articles) : le matin, le même sujet était coupé en deux (`droite / extrême / espagne` et `espagne / droite / extrême`) ; il est réuni sur ce run.
+* Échantillon de 10 articles : **8 bien placés sur 10**, au-dessus du seuil de 70 % de `config/evaluation.yaml`.
+
+**Ce qui est absurde ou décevant, avec une hypothèse**
+* `teddy / riner / judoka` (20 articles) rangé en International. Les titres parlent de la campagne présidentielle de Teddy Riner, avec un angle Ukraine, et deux articles de rugby s'y sont glissés. *Hypothèse (non testée) :* l'angle Ukraine rapproche le centre du sujet du prototype International ; un sujet à cheval sur deux grands thèmes est rangé dans le plus proche.
+* `pâté / croûte / breton` (14 articles, 0,61) rangé en Sport. *Hypothèse :* un mot de type « championnat » dans les titres rapproche le sujet du prototype Sport.
+* L'affaire Sarkozy répartie entre Justice (trois sujets) et Politique (un sujet). *Hypothèse :* les sujets sont rangés un par un, rien ne regroupe ceux qui parlent du même événement.
+* Sujets à faible similarité, donc fragiles : `chiens / éleveurs / loups` en Culture et loisirs (0,39), `séisme / magnitude / mexique` en Faits divers (0,39), `clinique / medical / genou` en Sciences et numérique. *Hypothèse :* leur centre est loin de tous les prototypes et le moins mauvais l'emporte.
+* Dans l'échantillon de 10 articles, deux articles mal placés : un McDonald's qui ouvre dans un sujet sur les fermetures, et SOS Amitié dans un sujet sur les lycéens (sujets fourre-tout).
 
 ## 5. Corrections apportées après le premier run
 
@@ -233,72 +249,101 @@ les deux runs du même instant : 85 thèmes, même bruit, même silhouette.
 * « Le merge promeut » suppose que le fichier mergé arrive dans le conteneur : en local, via le
   volume `./config` ; sur l'infra fournie, au prochain déploiement.
 
-## 8. Des sujets aux grands thèmes (version 2, retour du professeur)
+## 8. Des sujets aux thèmes du jour (versions 3.0.0 et 3.1.0, retour du professeur)
 
 **Le constat :** 84 thèmes, c'est trop pour une édition. Le professeur demande environ 12 à 15
-thèmes, sous forme de liste.
+thèmes, sous forme de liste, **et du clustering : les thèmes changent chaque matin avec
+l'actualité**.
 
-**Ce qu'on garde, ce qu'on ajoute :** le regroupement BERTopic continue de trouver ~85
-**sujets** (une histoire précise : « le procès Sarkozy », « la Coupe de France »). On ajoute un
-niveau au-dessus : chaque sujet est rangé dans un **grand thème** d'une liste fixe de 13
-(`config/grands_themes.yaml`) + « Divers ». La gazette du TD 7 aura donc : grand thème → ses
-sujets → leurs articles.
+**Ce qu'on avait fait (versions 2.0.0 et 2.1.0, abandonnées) :** chaque sujet trouvé par
+BERTopic était rangé dans une liste fixe de 13 grands thèmes écrits à la main
+(`config/grands_themes.yaml`, supprimé en 3.0.0) + « Divers ». C'est de la classification : les
+thèmes étaient choisis à l'avance et ne changeaient jamais. Le retour oral du professeur (01/12)
+l'a écarté. Les essais de fusion automatique des sujets (agglomératif k = 14, `nr_topics=15`)
+avaient donné un groupe fourre-tout de 166 articles.
 
-### Comment un sujet trouve son grand thème
+### Version 3.0.0 : les thèmes sont les 15 plus gros sujets
 
-1. Chaque grand thème est décrit par 3 à 5 phrases d'exemple génériques
-   (« Le procès devant le tribunal, la cour d'assises a condamné… »).
-2. Le modèle d'embedding (le même que pour les articles) transforme ces phrases en vecteurs ;
-   leur moyenne est le **prototype** du grand thème.
-3. Le **centre** d'un sujet est la moyenne des vecteurs de ses articles.
-4. Le sujet va dans le grand thème dont le prototype est le plus proche (similarité cosinus).
-   Si aucun ne dépasse **0,30**, il va dans « Divers ».
+Le regroupement BERTopic trouve ~100 sujets (une histoire précise : « le procès Sarkozy », « la
+Coupe de France »). Les **15 plus gros** deviennent les thèmes du jour (`affichage.nb_themes`
+dans `config/clustering.yaml`) ; les autres restent des « autres sujets ». 15 est un plafond,
+pas une liste : aucun nom de thème n'est écrit nulle part, ils sortent des articles du jour.
 
-### Pourquoi cette méthode (comparatif du 01/12, 81 sujets, 846 articles)
+Run `cluster_20261201T134440Z_v3.0.0` : `accepte`, 109 sujets, 10,7 % de bruit, silhouette 0,184.
+**Relecture de 10 articles : 5 bien placés sur 10 (50 %), sous le seuil de 70 %.** Les erreurs
+viennent de sujets fourre-tout : plusieurs histoires sous un nom de mots-clés (`amour / prénom /
+m6`, `projet / débroussaillement / habitants`, `statue / musée / volée`, `gaz / prix / prime`,
+`retraites / droit / entreprises`). Ils sont gros, donc ils entrent dans le top 15.
 
-| Méthode | Résultat | Verdict |
+### Version 3.1.0 : on écarte les sujets fourre-tout par leur cohésion
+
+**Idée :** la cohésion d'un sujet est la similarité cosinus moyenne de ses articles avec son
+centre. Une histoire précise a une cohésion haute ; un fourre-tout, basse. On l'a mesurée sur le
+run 3.0.0 (`scripts/diag_cohesion.py`) :
+
+| Sujets du top 15 | Cohésion |
+|---|---|
+| les 5 fourre-tout relus à la main | 0,588 à 0,653 |
+| les 10 thèmes cohérents | 0,705 à 0,843 |
+
+Le seuil `affichage.cohesion_min: 0.68` coupe au milieu de ce vide. Un sujet sous le seuil n'est
+pas affiché (il reste en base, colonne `affiche = false`). Les 15 thèmes sont pris parmi les
+sujets cohésifs, du plus gros au plus petit. Garde-fou ajouté : `nb_themes_affiches_min: 10` dans
+`config/evaluation.yaml` (un run qui n'affiche pas assez de thèmes est recalé).
+
+Run `cluster_20261201T140500Z_v3.1.0` : `accepte`, 102 sujets dont **90 cohésifs**, 15 affichés
+(cohésion de 0,70 à 0,89 : `sarkozy / libyen / nicolas`, `marion / wagon / disparition`,
+`ménard / béziers / inéligibilité`, `estonie / frontière / russie`…).
+**Relecture de 10 articles : 7 bien placés sur 10 (70 %), contre 50 % en 3.0.0.**
+
+| Version | Thèmes affichés | Relecture |
 |---|---|---|
-| A. Fusion automatique des sujets proches (agglomératif, k = 14) | un fourre-tout de 166 articles (Noël + grève + Marion Wagon + retraités), 4 groupes de 4 à 6 articles, noms illisibles | écartée |
-| B. `nr_topics=15` de BERTopic | même principe que A (fusion par similarité), mêmes défauts | écartée |
-| C. Liste fixe, sujet → grand thème le plus proche | 14 grands thèmes lisibles, de 7 à 127 articles, mêmes noms chaque jour | **retenue** |
-| C bis. Vote des articles au lieu du centre du sujet | 9 sujets sur 81 changent, pas mieux (le frère de Brigitte Macron part en Sport) | écartée |
+| 3.0.0 | 15 plus gros sujets | 5 / 10 |
+| 3.1.0 | 15 plus gros sujets cohésifs (≥ 0,68) | 7 / 10 |
 
-La liste fixe a deux avantages pour une gazette : les **noms sont lisibles** (« Justice »,
-« Sport ») au lieu de mots-clés, et ce sont **les mêmes chaque jour**, donc un lecteur s'y
-retrouve. Elle a une limite : un sujet vraiment nouveau tombe dans « Divers ». C'est surveillé
-(seuil `part_divers` et alerte de dérive).
-
-### Seuils ajoutés (`config/evaluation.yaml`)
-
-| Seuil | Valeur | 01/12 |
-|---|---|---|
-| nombre de grands thèmes | 8 à 16 | 14 |
-| plus gros grand thème | ≤ 35 % des articles rangés | 16,2 % (Justice) |
-| part de « Divers » | ≤ 20 % (surveillance : 10 %) | 2,9 % |
-
-Ils ne s'appliquent qu'aux runs qui ont des grands thèmes : un retour arrière vers une
-version 1.x reste évaluable.
-
-### Passage par le circuit de promotion (01/12, après-midi)
-
-| Version | Changement | CI (jeu du 30/11) | Pipeline |
-|---|---|---|---|
-| 2.0.0 | grands thèmes | `ACCEPTE`, 14 grands thèmes | promue ; **erreur vue à la lecture** : les législatives espagnoles en « Politique » |
-| 2.1.0 | exemples d'élections étrangères dans « International » | `ACCEPTE`, International 108 / Politique 85 | **promue**, l'Espagne passe en International |
-
-C'est le cycle attendu : on lit les thèmes, on repère ce qui est absurde, on corrige par une
-nouvelle version, le circuit l'évalue et la promeut.
-
-### Voir la liste du jour
+### Voir l'édition du jour
 
 ```sql
-SELECT grand_theme, nb_sujets, nb_articles, sujets FROM grands_themes_du_jour;
+SELECT rang, nom, taille, round(cohesion::numeric, 3) AS cohesion
+FROM themes_du_jour WHERE affiche ORDER BY rang;
 ```
+
+Les articles d'un thème : jointure `articles_themes` → `themes` → `articles_propres`
+(voir section 3). La relecture (`python -m gazette.evaluation echantillon`) ne tire ses 10
+articles que dans les thèmes affichés.
+
+### Seuils
+
+Ceux de la section 7 s'appliquent tels quels (`nb_themes`, `part_bruit`, `plus_gros_theme`,
+`silhouette`), plus `nb_themes_affiches_min` pour les runs 3.x. Les seuils « grands thèmes » de
+`config/evaluation.yaml` ne s'appliquent qu'aux runs qui en ont (versions 2.x) : un retour arrière
+vers 2.1.x reste évaluable.
+
+### Passage par le circuit de promotion (01/12)
+
+Trace dans `registre_evenements` : la 3.0.0 est enregistrée candidate à 13:30 UTC puis promue
+(la 2.1.1 passe en `retiree`), la 3.1.0 est promue à 14:00 UTC. Le retour arrière avait déjà été
+exécuté et tracé le matin (2.1.1 remise en production par `ervin`, section 7). L'évaluation a été
+faite en local sur les vraies données du jour ; la CI GitHub (workflow `Modèle`) évaluera la
+version sur le jeu de la veille à l'ouverture de la PR.
+
+**Un incident utile :** le premier run 3.1.0 (14:00) a tourné avant la reconstruction de l'image
+Docker. Il utilisait donc la configuration 3.1.0 avec l'ancien code, sans calcul de cohésion, et a
+été promu. Le run de 14:05, avec le bon code, l'a remplacé. Leçon : `config/` est monté en volume
+(visible tout de suite), `src/` est copié dans l'image : un changement de code demande
+`docker compose up --build -d` avant de lancer un cycle.
 
 ### Limites connues
 
-* Un sujet mélangé hérite d'un seul grand thème (ex. `teddy / riner / judoka` rangé en
-  International parce que le sujet mêle Teddy Riner et l'Ukraine) : l'erreur vient du sujet.
-* Les phrases d'exemple influencent le rangement : elles doivent rester génériques, sinon la
-  liste colle à une seule journée. Les modifier = une nouvelle version.
-* Le seuil « Divers » (0,30) a été choisi sur une seule journée.
+* **Les noms sont des mots-clés** (`sarkozy / libyen / nicolas`), pas des rubriques (« Justice »).
+* **Le filtre ne retire pas tous les fourre-tout** : `octogénaire / malade / femme` (cohésion
+  0,721, un fourre-tout de faits divers) a passé le seuil, et `accord / tondelier / écologistes`
+  (0,809) contenait un intrus à la relecture.
+* **Le seuil de 0,68 est calibré sur un seul jour** et la relecture porte sur 10 articles : 70 %
+  est juste au seuil. Il faut le revérifier avec `scripts/diag_cohesion.py` les jours suivants.
+* **Des sujets larges disparaissent de l'édition** (prix et pouvoir d'achat, Noël) quand leur
+  cohésion est basse : on gagne en précision, on perd en couverture.
+* **Un même événement peut faire plusieurs sujets**, donc occuper plusieurs places dans les 15
+  (la présidentielle 2027 : Tondelier, Larcher, Lisnard ; l'affaire Sarkozy).
+* Les sujets au-delà du 15ᵉ ne sont pas dans l'édition : le plafond est un choix de lisibilité.
+  On le change par une PR, comme tout paramètre.
