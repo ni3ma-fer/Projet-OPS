@@ -5,7 +5,10 @@ L'etat de chaque source (statut, echecs, ETag...) vit dans la table `sources`.
 Chaque tache ecrit une ligne de journal JSON ; `finaliser` ecrit le resume du passage.
 `nettoyer` alimente articles_propres / rejets ; `controler` verifie les faits sur les
 donnees, ecrit le rapport du jour et les metriques, et alerte (la tache echoue) si un fait
-est faux ; `regrouper_themes` vectorise et regroupe les articles propres par themes.
+est faux ; `regrouper_themes` vectorise et regroupe les articles propres par themes avec la
+version du modele en service (lue dans le registre) et la candidate s'il y en a une ;
+`evaluer_modele` evalue chaque run (seuils, derive), promeut ou recale la candidate et ne
+publie dans `themes` que les runs qui passent (TD 6).
 """
 
 from __future__ import annotations
@@ -15,8 +18,8 @@ from datetime import datetime, timezone
 from airflow.sdk import DAG, task
 
 from gazette.catalogue import charger_sources, enregistrer_passage, synchroniser
-from gazette.clustering import regrouper_et_tracer
 from gazette.controles import controler as controler_qualite
+from gazette.cycle import evaluer_et_decider, regrouper_versions
 from gazette.db import connexion
 from gazette.journal import journaliser, ligne_source, resume_passage
 from gazette.migrations import appliquer
@@ -84,13 +87,23 @@ with DAG(
             )
 
     @task
-    def regrouper_themes() -> dict:
-        """Vectorise (avec cache) et regroupe par themes les articles propres des 24h (TD 5)."""
+    def regrouper_themes() -> list[dict]:
+        """Synchronise le registre, regroupe avec la version en service (et la candidate)."""
         with connexion() as conn:
-            bilan = regrouper_et_tracer(conn)
-        journaliser({"evenement": "clustering", **{k: v for k, v in bilan.items() if k != "themes"}})
-        return {"run_id": bilan["run_id"], "nb_themes": bilan["nb_themes"]}
+            bilan = regrouper_versions(conn)
+        journaliser({"evenement": "clustering", **bilan})
+        return bilan["runs"]
+
+    @task
+    def evaluer_modele(runs: list[dict]) -> dict:
+        """Seuils + derive -> verdict sur chaque run ; promotion ; publication des themes."""
+        with connexion() as conn:
+            bilan = evaluer_et_decider(conn, runs)
+        journaliser({"evenement": "evaluation_modele", **bilan})
+        return bilan
 
     passage = nettoyer()
     finaliser(collecter.expand(source=lister_sources())) >> passage
-    controler(passage) >> regrouper_themes()
+    runs = regrouper_themes()
+    controler(passage) >> runs
+    evaluer_modele(runs)

@@ -52,6 +52,8 @@ services:
       QUALITE_SEUIL_REGLE: ${QUALITE_SEUIL_REGLE:-0.3}
       # Clustering (TD 5)
       CLUSTERING_CONFIG: /opt/airflow/config/clustering.yaml
+      # Evaluation, registre, promotion (TD 6)
+      EVALUATION_CONFIG: /opt/airflow/config/evaluation.yaml
       HF_HOME: /opt/airflow/hf_cache
     volumes:
       - ./dags:/opt/airflow/dags
