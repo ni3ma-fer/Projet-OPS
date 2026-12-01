@@ -5,7 +5,7 @@
 # Changer un paramètre = une PR qui incrémente `version` ; la CI l'évalue sur le jeu de la
 # veille, et après le merge le pipeline l'enregistre comme candidate puis la promeut si elle
 # passe les seuils de config/evaluation.yaml (voir docs/mlops.md).
-version: "3.1.0"   # 2.x : liste fixe de grands thèmes (abandonnée) ; 3.0.0 : thèmes = sujets du jour ; 3.1.0 : fourre-tout écartés
+version: "3.2.0"   # 2.x : liste fixe de grands thèmes (abandonnée) ; 3.0.0 : thèmes = sujets du jour ; 3.1.0 : fourre-tout écartés ; 3.2.0 : titre lisible par thème
 
 fenetre_heures: 24
 

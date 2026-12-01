@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import statistics
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -166,6 +167,36 @@ def calculer_metriques(
     }
 
 
+_PREFIXE_TITRE = re.compile(
+    r"^(?:(?:EN DIRECT|DIRECT|LIVE|VIDÉO|VIDEO|PHOTOS?|INFO|ENTRETIEN|PORTRAIT|ÉDITORIAL|"
+    r"EDITORIAL|TRIBUNE|OPINION|SONDAGE|REPORTAGE|DOCUMENT|EXCLUSIF|ANALYSE)\b[\s.:,-]*)+",
+)
+_PREFIXE_LIEU = re.compile(r"^[A-ZÀ-Ý][\w'’ -]{1,30}\.\s+(?=\S)")
+
+
+def nettoyer_titre(titre: str) -> str:
+    """« Savoie. EN DIRECT - Un restaurant… » -> « Un restaurant… »."""
+    t = (titre or "").strip()
+    for _ in range(2):
+        t = _PREFIXE_TITRE.sub("", t).strip()
+        t = _PREFIXE_LIEU.sub("", t).strip()
+    return t[:1].upper() + t[1:] if t else (titre or "")
+
+
+def choisir_titre(articles: list[dict[str, Any]], idx_par_centralite: list[int]) -> str:
+    """Titre lisible d'un theme : parmi les 5 articles les plus proches du centre du theme,
+    le premier qui n'est pas un direct, debarrasse de ses prefixes (lieu, rubrique, VIDEO)."""
+    candidats = idx_par_centralite[:5]
+    for i in candidats:
+        brut = articles[i].get("titre") or ""
+        if re.match(r"^\s*(EN DIRECT|DIRECT|LIVE)\b", brut, re.IGNORECASE):
+            continue
+        propre = nettoyer_titre(brut)
+        if 25 <= len(propre) <= 160:
+            return propre
+    return nettoyer_titre(articles[candidats[0]].get("titre") or "")
+
+
 def executer_bertopic(
     textes: list[str],
     vecteurs: np.ndarray,
@@ -290,11 +321,16 @@ def regrouper(
 
         vecs = np.asarray(matrice, dtype=np.float32)
         for t in themes:
-            v = vecs[[i for i, lbl in enumerate(labels) if lbl == t["topic_num"]]]
+            idx = [i for i, lbl in enumerate(labels) if lbl == t["topic_num"]]
+            v = vecs[idx]
             v = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
             centre = v.mean(axis=0)
             centre = centre / max(float(np.linalg.norm(centre)), 1e-12)
-            t["cohesion"] = round(float((v @ centre).mean()), 4)
+            sims = v @ centre
+            t["cohesion"] = round(float(sims.mean()), 4)
+            # Titre lisible : headline de l'article le plus central du theme (sans LLM).
+            ordre_centre = [idx[k] for k in np.argsort(-sims)]
+            t["titre"] = choisir_titre(articles, ordre_centre)
 
     # Les themes du jour : parmi les sujets assez cohesifs (`affichage.cohesion_min`), les
     # `affichage.nb_themes` plus gros (0 ou absent : pas de limite). Rien n'est ecrit a
@@ -449,13 +485,13 @@ def publier_themes(conn: Connection, run_id: str) -> int:
             cur.execute(
                 """
                 INSERT INTO themes (run_id, topic_num, nom, mots_cles, taille, grand_theme,
-                                    similarite_grand_theme, rang, affiche, cohesion)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                    similarite_grand_theme, rang, affiche, cohesion, titre)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING id
                 """,
                 (run_id, th["topic_num"], th["nom"], th["mots_cles"], th["taille"],
                  th.get("grand_theme"), th.get("similarite_grand_theme"),
-                 th.get("rang"), th.get("affiche", True), th.get("cohesion")),
+                 th.get("rang"), th.get("affiche", True), th.get("cohesion"), th.get("titre")),
             )
             ids_theme[th["topic_num"]] = cur.fetchone()[0]
         for aff in artefacts.get("affectations", []):

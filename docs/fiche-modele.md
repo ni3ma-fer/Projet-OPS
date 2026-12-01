@@ -1,11 +1,12 @@
 # Fiche modèle — regroupement thématique de la gazette
 
-> TD 6 · Mise à jour : 01/12/2026 · Version en service : voir `SELECT * FROM version_en_service;`
+> TD 6 · Mise à jour : 01/12/2026 (version 3.2.0) · Version en service : voir `SELECT * FROM version_en_service;`
 
 ## Ce que fait le modèle
 
 Chaque passage du pipeline (toutes les 30 min), il range les articles propres des dernières
-24 h **par sujet d'actualité** et nomme chaque sujet par ses mots-clés. Depuis la version 3,
+24 h **par sujet d'actualité**, nomme chaque sujet par ses mots-clés et lui associe un titre
+lisible (le titre de l'article le plus central du sujet, depuis la 3.2.0). Depuis la version 3,
 les **thèmes du jour sont les 15 plus gros sujets cohésifs** trouvés par le regroupement (un sujet
 dont les articles se ressemblent trop peu, un fourre-tout, est écarté) ; les autres restent des
 « autres sujets » (voir `docs/mlops.md`, section 8). La gazette se lit thème →
@@ -21,6 +22,7 @@ des rubriques fixées à l'avance : les thèmes sont découverts chaque jour à 
 | Réduire les dimensions | UMAP, distance cosinus, graine 42 | `umap.*` |
 | Regrouper | HDBSCAN : trouve le nombre de thèmes, accepte le bruit | `hdbscan.*` |
 | Nommer | c-TF-IDF (BERTopic) avec mots vides français | `vectorizer.*` |
+| Titrer (3.2.0) | titre de l'article le plus proche du centre du sujet, préfixes retirés (pas de LLM) | aucun |
 | Choisir les thèmes affichés (v3) | les plus gros sujets du jour dont la cohésion est assez haute | `affichage.nb_themes`, `affichage.cohesion_min` |
 
 Pas d'entraînement ni de fine-tuning : le modèle d'embedding est pré-entraîné. Ce qui change
@@ -77,7 +79,11 @@ Elles viennent des relectures du 30/11 et du 01/12 (`docs/mlops.md`, sections 4 
   si le modèle d'embedding change, ou s'il a plus de 7 jours.
 
 * **Noms en mots-clés (v3)** : `sarkozy / libyen / nicolas`, pas « Justice ». Lisible, mais moins
-  propre qu'une rubrique.
+  propre qu'une rubrique. La 3.2.0 ajoute un titre d'article par thème.
+* **Un titre peut paraître trop précis pour un thème large** (3 cas sur 15 le 01/12 : un décès
+  célèbre pour un groupe de décès, un cambriolage, un accident). Le titre est toujours celui d'un
+  vrai article du thème (vérifié : 0 sans correspondance sur 15), mais il ne résume pas tout le
+  groupe : l'édition doit afficher les mots-clés avec lui.
 * **Fourre-tout résiduels** : la cohésion (≥ 0,68) écarte les plus évidents, pas tous
   (`octogénaire / malade / femme`, 0,721). Relecture de 10 articles : 7 bien placés en 3.1.0
   contre 5 en 3.0.0, soit 70 %, juste au seuil, sur un échantillon petit.

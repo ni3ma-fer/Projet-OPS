@@ -249,7 +249,7 @@ les deux runs du même instant : 85 thèmes, même bruit, même silhouette.
 * « Le merge promeut » suppose que le fichier mergé arrive dans le conteneur : en local, via le
   volume `./config` ; sur l'infra fournie, au prochain déploiement.
 
-## 8. Des sujets aux thèmes du jour (versions 3.0.0 et 3.1.0, retour du professeur)
+## 8. Des sujets aux thèmes du jour (versions 3.0.0 à 3.2.0, retour du professeur)
 
 **Le constat :** 84 thèmes, c'est trop pour une édition. Le professeur demande environ 12 à 15
 thèmes, sous forme de liste, **et du clustering : les thèmes changent chaque matin avec
@@ -301,10 +301,34 @@ Run `cluster_20261201T140500Z_v3.1.0` : `accepte`, 102 sujets dont **90 cohésif
 | 3.0.0 | 15 plus gros sujets | 5 / 10 |
 | 3.1.0 | 15 plus gros sujets cohésifs (≥ 0,68) | 7 / 10 |
 
+### Version 3.2.0 : un titre lisible par thème
+
+**Le besoin :** les noms en mots-clés (`teddy / riner / judoka`) se lisent mal dans une édition.
+**Ce qu'on fait :** pour chaque thème, on prend l'article le plus proche du centre du groupe (parmi
+les 5 plus centraux, en sautant les « EN DIRECT ») et on retire les préfixes de lieu ou de
+rubrique (« Savoie. », « VIDÉO »). C'est un titre d'article réel, **sans LLM** (fonctions
+`choisir_titre` et `nettoyer_titre` de `src/gazette/clustering.py`, testées dans
+`tests/test_titre_theme.py`). Le titre est enregistré dans `themes.titre` (migration
+`010_titre_theme.sql`) ; `nom` garde les mots-clés. La vue `themes_du_jour` expose `titre` et
+`nom_affiche` (le titre, ou les mots-clés pour un run d'avant 3.2.0).
+
+**Le regroupement ne change pas** : mêmes paramètres, mêmes métriques, donc la relecture de la
+3.1.0 (7/10) reste valable. Seule l'étiquette affichée change.
+
+Run `cluster_20261201T184509Z_v3.2.0` : `accepte`, aucune alerte de dérive, 112 sujets publiés,
+version 3.2.0 promue en production.
+
+**Vérification des titres** (`scripts/verif_titres.py`, lecture seule, run
+`cluster_20261201T192003Z_v3.2.0`) : pour chacun des 15 thèmes affichés, le titre est celui d'un
+article réel du thème (journal, date et lien retrouvés) : **0 titre sans article correspondant
+sur 15**. Lecture de deux autres titres par thème : 10 thèmes cohérents avec leur titre, 2 un peu
+larges ou étroits (Ukraine, IA), 3 titres trop précis pour un groupe plus large (voir les
+limites). Lecture rapide faite à la main, pas une relecture chiffrée.
+
 ### Voir l'édition du jour
 
 ```sql
-SELECT rang, nom, taille, round(cohesion::numeric, 3) AS cohesion
+SELECT rang, taille, nom_affiche AS titre, nom AS mots_cles, round(cohesion::numeric, 3) AS cohesion
 FROM themes_du_jour WHERE affiche ORDER BY rang;
 ```
 
@@ -322,7 +346,8 @@ vers 2.1.x reste évaluable.
 ### Passage par le circuit de promotion (01/12)
 
 Trace dans `registre_evenements` : la 3.0.0 est enregistrée candidate à 13:30 UTC puis promue
-(la 2.1.1 passe en `retiree`), la 3.1.0 est promue à 14:00 UTC. Le retour arrière avait déjà été
+(la 2.1.1 passe en `retiree`), la 3.1.0 est promue à 14:00 UTC, la 3.2.0 (titre lisible) est
+enregistrée candidate puis promue à 18:45 UTC après un run `accepte`. Le retour arrière avait déjà été
 exécuté et tracé le matin (2.1.1 remise en production par `ervin`, section 7). L'évaluation a été
 faite en local sur les vraies données du jour ; la CI GitHub (workflow `Modèle`) évaluera la
 version sur le jeu de la veille à l'ouverture de la PR.
@@ -336,6 +361,12 @@ Docker. Il utilisait donc la configuration 3.1.0 avec l'ancien code, sans calcul
 ### Limites connues
 
 * **Les noms sont des mots-clés** (`sarkozy / libyen / nicolas`), pas des rubriques (« Justice »).
+  Depuis la 3.2.0, chaque thème a aussi un titre d'article.
+* **Un titre d'article peut sembler trop précis pour un thème large.** Le 01/12, trois titres sur
+  15 représentent mal leur groupe : « Michael Caine est mort à 93 ans » (le groupe réunit des
+  décès sans rapport), la bijouterie des Hautes-Pyrénées (le groupe est « cambriolages »), la
+  Fiat 500 près de Lyon (le groupe est « accidents de la route »). Pour l'édition, afficher les
+  mots-clés du thème et le titre « à la une » ensemble, plutôt que le titre seul.
 * **Le filtre ne retire pas tous les fourre-tout** : `octogénaire / malade / femme` (cohésion
   0,721, un fourre-tout de faits divers) a passé le seuil, et `accord / tondelier / écologistes`
   (0,809) contenait un intrus à la relecture.
