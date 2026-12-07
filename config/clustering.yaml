@@ -1,0 +1,49 @@
+# Configuration du regroupement thématique (TD 5)
+#
+# Ce fichier décrit la version PROPOSÉE du modèle. La version EN SERVICE est celle que le
+# registre (table versions_modele) marque `production` : le pipeline lit ses paramètres là.
+# Changer un paramètre = une PR qui incrémente `version` ; la CI l'évalue sur le jeu de la
+# veille, et après le merge le pipeline l'enregistre comme candidate puis la promeut si elle
+# passe les seuils de config/evaluation.yaml (voir docs/mlops.md).
+version: "3.2.0"   # 2.x : liste fixe de grands thèmes (abandonnée) ; 3.0.0 : thèmes = sujets du jour ; 3.1.0 : fourre-tout écartés ; 3.2.0 : titre lisible par thème
+
+fenetre_heures: 24
+
+embeddings:
+  modele: "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+  batch_size: 32
+
+algorithme: "bertopic"
+
+umap:
+  n_neighbors: 10
+  n_components: 5
+  min_dist: 0.0
+  metric: "cosine"
+  random_state: 42
+
+hdbscan:
+  min_cluster_size: 4
+  min_samples: 2
+  metric: "euclidean"
+  cluster_selection_method: "eom"
+
+vectorizer:
+  ngram_range: [1, 1]   # 1.1.0 : plus de bigrammes, ils doublaient les noms (« marion / marion wagon / wagon »)
+  min_df: 1
+  top_n_words: 5
+  stop_words_fichier: stopwords_fr.txt
+
+# 3.0.0 : plus de liste de thèmes écrite à l'avance (grands_themes.yaml abandonné : c'était de la
+# classification). Les thèmes du jour sont les sujets trouvés par le regroupement lui-même :
+# les `nb_themes` plus gros sont affichés dans l'édition, les autres restent « autres sujets ».
+# C'est un plafond, pas une liste : les sujets changent chaque matin avec l'actualité.
+#
+# 3.1.0 : un sujet fourre-tout (plusieurs histoires sous un nom de mots-clés) est gros, donc
+# il entrait dans le top 15. La cohésion d'un sujet est la similarité cosinus moyenne de ses
+# articles avec son centre. Sur le run du 01/12 : les 5 fourre-tout relus à la main étaient
+# à 0,59-0,65, les 10 thèmes cohérents à 0,71-0,84. Seuil au milieu du vide : 0,68.
+# Un sujet sous le seuil n'est pas affiché (il reste en base, « autres sujets »).
+affichage:
+  nb_themes: 15
+  cohesion_min: 0.68

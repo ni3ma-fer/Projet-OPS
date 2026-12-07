@@ -1,0 +1,49 @@
+# Évaluation automatique des runs de regroupement (TD 6).
+# Lu par gazette.evaluation après chaque run, et par la CI sur le jeu de référence.
+# Changer un seuil = une PR (voir docs/mlops.md, « Circuit de promotion »).
+
+# Garde-fous bloquants : un seul seuil franchi et le run est « recalé ».
+# Un run recalé est tracé mais ne touche pas aux thèmes en base.
+# Calibrés sur les runs du 30/11 : 89 à 99 thèmes, 13 à 17 % de bruit, silhouette
+# 0,16 à 0,19, plus gros thème 6,8 % des articles.
+seuils:
+  nb_articles_min: 50          # en dessous, la journée est trop maigre pour juger
+  nb_themes_min: 10            # moins : on fusionne des sujets sans rapport
+  nb_themes_max: 250           # plus : poussière de thèmes de 2-3 articles
+  part_bruit_max: 0.35         # « pas 80 % de bruit » : on perd plus d'un article sur trois
+  plus_gros_theme_max: 0.15    # « pas un seul thème géant » : part des articles du plus gros thème
+  silhouette_min: 0.05         # séparation minimale des thèmes (cosinus, hors bruit)
+  # Édition (version 3.0.0+, ignoré pour un run qui n'en a pas) : le professeur demande
+  # 12 à 15 thèmes ; 10 laisse une marge quand les fourre-tout sont écartés (3.1.0).
+  nb_themes_affiches_min: 10
+  # Grands thèmes (version 2.0.0+, ignorés pour un run qui n'en a pas) :
+  # « 12 à 15 thèmes » demandés ; la liste en compte 13 + Divers.
+  nb_grands_themes_min: 8      # moins : la journée n'est pas couverte (ou un thème avale tout)
+  nb_grands_themes_max: 16
+  plus_gros_grand_theme_max: 0.35   # 01/12 (v2.1.0) : Justice 16,2 % des articles rangés
+  part_divers_max: 0.20             # 01/12 (v2.1.0) : 2,9 % ; au-delà, la liste ne colle plus à l'actualité
+
+# Dérive : la presse change tous les jours, les métriques bougent.
+# Une alerte de dérive n'est pas bloquante seule. Si la même alerte revient
+# `jours_consecutifs` jours de suite, le run est marqué « revue » : les thèmes sont
+# publiés, un humain doit regarder (et décider d'un nouveau réglage par une PR).
+derive:
+  jours_consecutifs: 2
+  historique_jours: 7          # fenêtre de comparaison avec les jours précédents
+  surveillance:
+    part_bruit_max: 0.20
+    silhouette_min: 0.15
+    plus_gros_theme_max: 0.10
+    variation_nb_themes_max: 0.50   # écart relatif à la médiane des jours précédents
+    part_divers_max: 0.10           # Divers qui grossit : un sujet nouveau sans grand thème
+    plus_gros_grand_theme_max: 0.25
+
+# Relecture humaine d'un échantillon d'articles du run en service.
+relecture:
+  taille_echantillon: 10
+  bien_places_min: 0.70        # sous ce taux, la relecture demande une revue
+
+# Évaluation d'une PR par la CI : jeu d'articles de la veille (vecteurs, pas de texte).
+ci:
+  jeu_reference: evaluation/jeu-reference.npz
+  age_max_jours: 7             # au-delà, la CI demande de régénérer le jeu
