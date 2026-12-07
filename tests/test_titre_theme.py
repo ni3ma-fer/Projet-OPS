@@ -27,7 +27,8 @@ def test_choisir_titre_prend_le_plus_central_quand_tout_est_correct():
 
 
 def test_regrouper_donne_un_titre_lisible_a_chaque_theme():
-    import numpy as np
+    import pytest
+    np = pytest.importorskip("numpy")
 
     from gazette.clustering import regrouper
 
