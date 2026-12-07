@@ -248,6 +248,7 @@ les deux runs du même instant : 85 thèmes, même bruit, même silhouette.
 * Pendant le cycle où une candidate existe, deux runs tournent (environ 2 × 30 s).
 * « Le merge promeut » suppose que le fichier mergé arrive dans le conteneur : en local, via le
   volume `./config` ; sur l'infra fournie, au prochain déploiement.
+* **Ce qui reste manuel** : un changement de **paramètres** (`config/`) est repris sans reconstruire l'image (volume monté), donc le circuit PR, CI, merge, promotion n'a pas de geste manuel pour ce cas. Un changement de **code** (`src/`, copié dans l'image) demande `docker compose up --build -d`.
 
 ## 8. Des sujets aux thèmes du jour (versions 3.0.0 à 3.2.0, retour du professeur)
 

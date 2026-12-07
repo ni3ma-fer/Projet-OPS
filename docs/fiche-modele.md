@@ -110,3 +110,7 @@ Elles viennent des relectures du 30/11 et du 01/12 (`docs/mlops.md`, sections 4 
 
 Chaque action est tracée dans `registre_evenements` : qui, quand, de quel statut vers quel
 statut, et pourquoi.
+
+## Historique des métriques
+
+Les métriques de chaque run (articles, thèmes, bruit, silhouette, verdict) sont réunies, avec leur définition exacte, dans [metriques.md](metriques.md).
