@@ -6,6 +6,7 @@ Un theme precis (une histoire) a une cohesion haute ; un fourre-tout, une cohesi
     docker exec -i gazette-airflow python - < scripts/diag_cohesion.py
 """
 import numpy as np
+
 from gazette.db import connexion
 
 with connexion() as conn, conn.cursor() as cur:
