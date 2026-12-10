@@ -131,6 +131,42 @@ services:
       postgres:
         condition: service_healthy
 
+  sauvegarde:   # une sauvegarde par jour dans data/sauvegardes
+    image: postgres:16-alpine
+    container_name: gazette-sauvegarde
+    profiles: ["monitoring"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-gazette}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-gazette}
+      GARDE_JOURS: "7"
+    entrypoint: ["sh", "/scripts/sauvegarder.sh"]
+    volumes:
+      - ./infra/sauvegarde:/scripts:ro
+      - ./data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  restauration:   # test à la demande : docker compose run --rm restauration
+    image: postgres:16-alpine
+    profiles: ["restauration"]
+    user: postgres
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-gazette}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-gazette}
+    entrypoint: ["sh", "/scripts/restaurer.sh"]
+    volumes:
+      - ./infra/sauvegarde:/scripts:ro
+      - ./data:/data:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   prometheus:
     image: prom/prometheus:v3.13.5
     container_name: gazette-prometheus

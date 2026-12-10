@@ -30,3 +30,16 @@
 **Limites connues de la qualité des thèmes.** Certains thèmes sont des fourre-tout (accidents, sports) et quelques articles sont à côté de leur thème. Les seuils des contrôles (`config/edition.yaml`) restent à valider par l'équipe.
 
 **Première édition planifiée : 2026-12-08, 07:00.** À compléter demain : statut, heure de publication réelle, durée, lecture de `edition.prom`.
+
+## 2026-12-10 — Supervision (TD 8)
+
+**Première alerte réelle.** `EditionNonPubliee` en FIRING vers 13 h 08, mail reçu. Cause : pas d'édition publiée ce jour (essai de 12 h 10 refusé par `heure_limite`).
+
+**Runs recalés.** Deux runs à 0 article à 11 h 55, juste après le redémarrage de la machine, refusés par l'évaluation. Les suivants sont acceptés.
+
+**Test de restauration** (13 h 15), dernière sauvegarde rechargée dans un serveur PostgreSQL vide :
+
+- sauvegarde : 7 s, 22 Mo ; restauration : 12 s ;
+- 13 tables sur 13 avec le même nombre de lignes qu'en service (5 300 articles propres, 74 runs) ; 1 édition récupérée ;
+- ce qui manque : base d'Airflow (historique des runs), `data/raw`, `data/etat`, `.env`, rôles et mots de passe (le rôle de lecture est recréé par `db-roles`) ;
+- limite : la sauvegarde est sur le même disque que la base.

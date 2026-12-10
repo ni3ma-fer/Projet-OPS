@@ -252,8 +252,8 @@ def page(data: Path, maintenant: datetime, ouvrir=None, ouvrir_airflow=None) -> 
     depuis_fichiers(lambda: publication(m, data / "editions", maintenant))
     depuis_fichiers(lambda: slo_publication(m, data / "editions", maintenant))
     depuis_fichiers(lambda: conformite_brut(m, data / "raw" / "articles_bruts", maintenant))
-    for nom in ("edition.prom", "qualite.prom"):
-        fichier = data / "metriques" / nom
+    for nom in ("metriques/edition.prom", "metriques/qualite.prom", "sauvegardes/sauvegarde.prom"):
+        fichier = data / nom
         if fichier.exists():
             depuis_fichiers(
                 lambda f=fichier: ajouts.append(f.read_text(encoding="utf-8").rstrip("\n") + "\n"))

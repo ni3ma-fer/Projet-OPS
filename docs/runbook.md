@@ -76,7 +76,7 @@ docker compose up -d postgres
 ```
 
 - **Base pleine** (`No space left on device` dans les logs) : `docker system df`, puis `docker image prune`. Ne jamais supprimer le volume `postgres_data`.
-- **Données perdues ou corrompues** : restaurer la dernière sauvegarde (voir la section Sauvegarde, ajoutée avec la tâche de sauvegarde).
+- **Données perdues ou corrompues** : restaurer la dernière sauvegarde (section G).
 
 Réparé quand : `gazette_base_up 1`. Puis relancer la collecte (section B).
 
@@ -96,3 +96,22 @@ docker compose --profile monitoring up -d metriques
 - Un run à 0 article juste après un redémarrage est normal.
 - Tâche `regrouper_themes` en erreur : lire ses logs dans Airflow. Si la mémoire manque (`Killed`), fermer les autres programmes puis relancer.
 - Si le modèle reste en panne à 7 h, aucune édition n'est publiée : section A.
+
+## G. Sauvegarde et restauration
+
+Une sauvegarde par jour dans `data/sauvegardes` (base métier et éditions, 7 jours gardés). Elle est sur le même disque que la base : elle protège d'une erreur ou d'une base corrompue, pas d'un disque mort.
+
+```bash
+docker compose --profile monitoring exec sauvegarde sh -c 'sh /scripts/sauvegarder.sh une-fois'   # maintenant
+docker compose --profile restauration run --rm restauration                                       # tester, sans rien toucher
+```
+
+**Restaurer pour de vrai** (remplace le contenu de la base en service) :
+
+```bash
+docker compose stop airflow
+docker compose --profile monitoring exec sauvegarde sh -c 'pg_restore -d "$PGDATABASE" --clean --if-exists --no-owner "$(ls -1 /data/sauvegardes/base-*.dump | tail -n 1)"'
+docker compose --profile monitoring up -d      # redémarre Airflow et recrée le rôle de lecture
+```
+
+Pas dans la sauvegarde : la base d'Airflow (historique des runs), `data/raw` (48 h), `data/etat`, le fichier `.env` et les mots de passe.
