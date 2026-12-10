@@ -1,0 +1,108 @@
+{
+  "evenement": "livraison_edition",
+  "statut": "refusee",
+  "date": "2026-12-10",
+  "run_id": "cluster_20261207T173012Z_v3.2.0",
+  "version_modele": "3.2.0",
+  "genere_le": "2026-12-10T10:55:51.669611+00:00",
+  "termine_le": "2026-12-10T10:55:51.716752+00:00",
+  "publiee_le": null,
+  "duree_s": 0.05,
+  "durees": {
+    "generation": 0.05,
+    "controles": 0.0,
+    "publication": 0.0
+  },
+  "nb_articles_fenetre": 1034,
+  "nb_sources": 24,
+  "nb_themes": 0,
+  "nb_articles_affiches": 0,
+  "themes_ecartes": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "refus": [
+    "themes_suffisants",
+    "heure_limite"
+  ],
+  "ignores": [],
+  "controles": [
+    {
+      "nom": "fraicheur",
+      "ok": true,
+      "valeur": 0.0,
+      "seuil": 24,
+      "detail": null,
+      "ignore": false
+    },
+    {
+      "nom": "themes_non_vides",
+      "ok": true,
+      "valeur": 0,
+      "seuil": "3 à 5 articles par thème",
+      "detail": null,
+      "ignore": false
+    },
+    {
+      "nom": "liens_uniques",
+      "ok": true,
+      "valeur": 0,
+      "seuil": 0,
+      "detail": null,
+      "ignore": false
+    },
+    {
+      "nom": "articles_suffisants",
+      "ok": true,
+      "valeur": 1034,
+      "seuil": 300,
+      "detail": null,
+      "ignore": false
+    },
+    {
+      "nom": "sources_suffisantes",
+      "ok": true,
+      "valeur": 24,
+      "seuil": 12,
+      "detail": null,
+      "ignore": false
+    },
+    {
+      "nom": "themes_suffisants",
+      "ok": false,
+      "valeur": 0,
+      "seuil": 10,
+      "detail": null,
+      "ignore": false
+    },
+    {
+      "nom": "heure_limite",
+      "ok": false,
+      "valeur": "11:55",
+      "seuil": "07:30",
+      "detail": "terminée le 2026-12-10 à 11:55, après 07:30 le 2026-12-10",
+      "ignore": false
+    },
+    {
+      "nom": "page_conforme",
+      "ok": true,
+      "valeur": 0,
+      "seuil": 0,
+      "detail": null,
+      "ignore": false
+    }
+  ]
+}

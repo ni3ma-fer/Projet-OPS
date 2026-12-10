@@ -41,6 +41,9 @@ services:
       # Qualite (TD 4) : rapport du jour, metriques pour le TD 8, alerte par mail (et webhook optionnel)
       RAPPORTS_DIR: /opt/airflow/data/rapports
       METRIQUES_DIR: /opt/airflow/data/metriques
+      # Edition du matin (TD 7) : DAG edition_du_matin, controles en sortie
+      EDITIONS_DIR: /opt/airflow/data/editions
+      EDITION_CONFIG: /opt/airflow/config/edition.yaml
       ALERTE_SMTP_HOST: ${ALERTE_SMTP_HOST:-}
       ALERTE_SMTP_PORT: ${ALERTE_SMTP_PORT:-587}
       ALERTE_SMTP_USER: ${ALERTE_SMTP_USER:-}

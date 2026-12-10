@@ -1,0 +1,32 @@
+# Journal de bord
+
+> TD 7 : une entrée par événement notable (mise en service, incident, changement). Les plus récentes en haut.
+> Format : date, ce qui s'est passé, ce qu'on a fait, ce qu'on retient.
+
+## 2026-12-07 — Mise en service de l'édition de 7 h
+
+**Ce qui est en place.** Le DAG `edition_du_matin` (Airflow, tous les jours à 7 h heure de Paris) enchaîne : regroupement évalué, génération de l'édition, 8 contrôles en sortie, publication, métriques. Sans geste humain. Une édition refusée par un contrôle laisse sa trace dans `controles/AAAA-MM-JJ.json` et la page de la veille reste en ligne.
+
+**Premier test en conditions réelles (lancement manuel, hors horaire).**
+
+| Mesure | Valeur |
+|---|---|
+| Regroupement + évaluation, refaits | 59,6 s |
+| Génération, contrôles, publication | 0,07 s, 0,01 s, 0,00 s |
+| Articles dans la fenêtre de 24 h | 739 |
+| Sources | 24 |
+| Thèmes affichés, articles affichés | 15, 75 |
+| Contrôles en sortie | 8 sur 8 OK (`heure_limite` ignorée : lancement manuel) |
+| Prochaine exécution planifiée | 2026-12-08 à 07:00 (Paris) |
+
+**Incident 1 : droits sur `data/`.** Le conteneur `pipeline` (uid 1000) ne pouvait pas écrire `data/metriques` (créé par Airflow, uid 50000), et Airflow n'aurait pas pu écrire `data/editions` (créé par `pipeline`). Le DAG de 7 h aurait échoué pour cette seule raison.
+- Correction : `chmod -R a+rwX` sur `data/editions`, `data/metriques`, `data/rapports`, `data/etat`, lancé en root dans un conteneur.
+- À retenir : après une recréation de `data/`, refaire cette commande (voir `docs/exploitation.md`).
+
+**Incident 2 : Docker arrêté du 02 au 07/12.** Aucune collecte pendant cette période, relance le 07/12 à 11 h 43. La fenêtre de 24 h était donc remplie par la reprise du jour seulement. L'absence d'alerte pendant l'arrêt est la limite connue : la supervision (TD 8) doit détecter une collecte qui ne tourne plus.
+
+**Défaut trouvé pendant le test et corrigé.** Le regroupement pouvait porter sur une fenêtre plus ancienne que le moment de la génération, et le contrôle de fraîcheur échouait à tort à 24,0 h. L'édition filtre maintenant les articles de plus de 24 h au moment de la génération.
+
+**Limites connues de la qualité des thèmes.** Certains thèmes sont des fourre-tout (accidents, sports) et quelques articles sont à côté de leur thème. Les seuils des contrôles (`config/edition.yaml`) restent à valider par l'équipe.
+
+**Première édition planifiée : 2026-12-08, 07:00.** À compléter demain : statut, heure de publication réelle, durée, lecture de `edition.prom`.

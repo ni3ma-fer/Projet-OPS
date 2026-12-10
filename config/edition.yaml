@@ -1,0 +1,11 @@
+# Contrôles en sortie de l'édition (TD 7). Une édition qui ne passe pas n'est pas publiée.
+# Seuils choisis par l'équipe ; ils sont relus ici, pas dans le code.
+# Référence : docs/donnees.md (§7), src/gazette/controles_sortie.py.
+controles:
+  fraicheur_heures: 24        # aucun article affiché de plus de 24 h (contrainte du cadrage)
+  articles_min: 300           # articles dans la fenêtre de 24 h (713 le 07/12 en milieu de journée)
+  sources_min: 12             # sources PQN + PQR représentées dans la fenêtre (24 au catalogue)
+  themes_min: 10              # thèmes dans l'édition (15 visés ; comme nb_themes_affiches_min)
+  articles_par_theme_min: 3   # « trois à cinq titres » par thème
+  articles_par_theme_max: 5
+  heure_limite: "07:30"       # génération terminée avant 7 h 30, heure de Paris
