@@ -392,6 +392,7 @@ def _ecrire_atomique(chemin: Path, contenu: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(contenu)
+        os.chmod(tmp, 0o644)  # mkstemp crée en 0600 : illisible par les autres conteneurs
         os.replace(tmp, chemin)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)

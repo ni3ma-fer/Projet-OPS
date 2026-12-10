@@ -5,4 +5,7 @@ scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]
-  # TD 8 : ajouter ici la collecte et Airflow.
+  - job_name: gazette
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["metriques:8000"]

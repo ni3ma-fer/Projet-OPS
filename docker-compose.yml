@@ -88,6 +88,23 @@ services:
         condition: service_healthy
 
   # ---- Supervision (TD 8) : démarre seulement avec --profile monitoring ----
+  metriques:
+    image: gazette:dev   # construite par le service pipeline
+    container_name: gazette-metriques
+    profiles: ["monitoring"]
+    command: ["python", "-m", "gazette.exporteur"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-gazette}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
+      AIRFLOW_DB_URL: postgresql://airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
+      DATA_DIR: /app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v3.13.5
     container_name: gazette-prometheus
