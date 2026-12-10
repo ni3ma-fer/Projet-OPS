@@ -1,12 +1,21 @@
 global:
   scrape_interval: 15s
 
+rule_files:
+  - alertes.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: ["localhost:9090"]
   - job_name: gazette
     scrape_interval: 30s
+    scrape_timeout: 20s  # base coupée : deux connexions peuvent attendre 5 s chacune
     static_configs:
       - targets: ["metriques:8000"]
   - job_name: node

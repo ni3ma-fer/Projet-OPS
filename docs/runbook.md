@@ -1,0 +1,98 @@
+# Runbook de La gazette
+
+Une alerte arrive par mail (`[gazette] FIRING <nom>`). Va à sa section. Toutes les commandes se lancent à la racine du dépôt.
+
+**D'abord, 1 minute pour situer la panne :**
+
+```bash
+docker compose --profile monitoring ps -a        # qui est arrêté ?
+curl -s http://localhost:8000/metrics | grep "_up "   # base, Airflow, fichiers
+```
+
+Tableau de bord : http://localhost:3000, « La gazette ». Alertes en cours : http://localhost:9090/alerts.
+
+Après la réparation : attendre le mail `RESOLVED`, puis noter l'incident dans `docs/journal.md` (heure de l'alerte, cause, geste, heure du retour).
+
+## A. EditionNonPubliee — « il est 7 h 12 (ou 7 h 30) et l'édition n'est pas là »
+
+La page de la veille reste en ligne : le lecteur voit une édition ancienne, pas une page cassée.
+
+1. Le run de 7 h a-t-il tourné ? http://localhost:8080, DAG `edition_du_matin`.
+2. Pourquoi l'édition a-t-elle été refusée ? Champ `refus` de `data/editions/controles/AAAA-MM-JJ.json`.
+
+| Constat | Cause probable | Geste |
+|---|---|---|
+| aucun run aujourd'hui | machine ou Airflow arrêtés | `docker compose up -d`, puis relancer (étape 3) |
+| `heure_limite` seul | run tardif | relancer avec `--hors-horaire` (étape 3) |
+| `articles_suffisants`, `sources_suffisantes` | collecte en panne | section B, puis relancer |
+| `fraicheur`, `themes_suffisants` | regroupement ancien ou raté | relancer avec `--forcer-regroupement` |
+| tâche en erreur (pas un refus) | base ou modèle | logs de la tâche ; section D ou F |
+
+3. Publier à la main (l'édition compte quand même comme manquée pour le SLO) :
+
+```bash
+docker compose exec airflow python -m gazette.matin --hors-horaire
+```
+
+Réparé quand : « Publiée ? » affiche OUI sur le tableau de bord.
+
+Ne jamais contourner un autre contrôle que l'heure limite : une édition fausse est pire qu'une édition absente.
+
+## B. CollecteArretee — aucune collecte réussie depuis 2 h
+
+```bash
+docker compose ps airflow
+docker logs gazette-airflow --since 2h 2>&1 | grep -iE "error|collecte" | tail -n 30
+```
+
+- Airflow arrêté : `docker compose up -d airflow`.
+- Airflow actif mais aucun run : vérifier que le DAG `collecte_sources` n'est pas en pause.
+- Toutes les sources en échec : problème de réseau. Tester `docker compose exec airflow curl -sI https://www.lemonde.fr/rss/une.xml`.
+
+Relancer : `docker compose exec airflow airflow dags trigger collecte_sources`.
+
+Réparé quand : « Dernière collecte » repasse sous 30 minutes.
+
+Juste après le rallumage de la machine, l'alerte peut sonner puis se résoudre seule au premier passage.
+
+## C. RejetsSourceEleves — plus de 50 % de rejets sur une source
+
+Les doublons exacts et approchés sont exclus du calcul : les titres d'un même groupe (Le Progrès, Le Dauphiné…) partagent des articles, ce qui dépasse 50 % un jour normal. Le calcul ne porte que sur les sources d'au moins 5 articles hors doublons.
+
+```bash
+docker compose exec postgres psql -U gazette -d gazette -c "SELECT regle, count(*) FROM rejets WHERE source = 'NOM DE LA SOURCE' AND rejete_le > now() - interval '24 hours' GROUP BY 1 ORDER BY 2 DESC;"
+```
+
+- `R06_titre_vide`, `R08_encodage`, `R07_date_future` : le flux a changé de format. Ouvrir l'URL du flux (`sources.csv`).
+- `R01` à `R05` : la source publie surtout du hors-actualité ; revoir la règle ou la source.
+- Si le flux est cassé durablement : désactiver la source dans `sources.csv` (PR), et le noter au journal.
+
+## D. BaseInjoignable — la base ne répond pas
+
+```bash
+docker compose ps -a postgres
+docker logs gazette-postgres --tail 30
+docker compose up -d postgres
+```
+
+- **Base pleine** (`No space left on device` dans les logs) : `docker system df`, puis `docker image prune`. Ne jamais supprimer le volume `postgres_data`.
+- **Données perdues ou corrompues** : restaurer la dernière sauvegarde (voir la section Sauvegarde, ajoutée avec la tâche de sauvegarde).
+
+Réparé quand : `gazette_base_up 1`. Puis relancer la collecte (section B).
+
+## E. SupervisionAveugle — les métriques ne sont plus lues
+
+Tant que cette alerte sonne, les autres sont muettes.
+
+```bash
+docker compose --profile monitoring ps -a metriques
+docker logs gazette-metriques --tail 30
+docker compose --profile monitoring up -d metriques
+```
+
+## F. Le modèle plante ou son run est recalé (pas d'alerte dédiée)
+
+- Un run recalé n'est pas publié : le dernier run accepté reste en service. Voir « Le modèle sur 30 jours ».
+- Un run à 0 article juste après un redémarrage est normal.
+- Tâche `regrouper_themes` en erreur : lire ses logs dans Airflow. Si la mémoire manque (`Killed`), fermer les autres programmes puis relancer.
+- Si le modèle reste en panne à 7 h, aucune édition n'est publiée : section A.

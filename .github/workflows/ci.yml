@@ -24,6 +24,10 @@ jobs:
         run: ruff check .
       - name: Tests
         run: pytest -q -m "not network"
+      - name: Tester les règles d'alerte
+        run: >
+          docker run --rm -v "$PWD/infra/prometheus:/regles:ro" -w /regles
+          --entrypoint promtool prom/prometheus:v3.13.5 test rules alertes_test.yml
 
   build-push:
     needs: lint-test

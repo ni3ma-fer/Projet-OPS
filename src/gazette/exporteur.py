@@ -23,6 +23,7 @@ HEURE_LIMITE = time(7, 30)  # SLO : édition publiée avant 7 h 30 (Paris)
 RETENTION_BRUT_H = 48
 MARGE_PURGE_H = 1  # la purge passe toutes les 30 min
 LONGUEUR_EXTRAIT_MAX = 300
+VOLUME_MIN_TAUX = 5  # en dessous, un taux de rejet n'est pas significatif
 
 
 class Metriques:
@@ -147,17 +148,25 @@ def base_metier(m: Metriques, conn) -> None:
         "WHERE nettoye_le > now() - interval '24 hours' GROUP BY source"))
     rejets: dict[str, int] = {}
     regles: dict[str, int] = {}
+    hors_doublons: dict[str, int] = {}
     for source, regle, n in lire(
         "SELECT source, regle, count(*) FROM rejets "
         "WHERE rejete_le > now() - interval '24 hours' GROUP BY source, regle"
     ):
         rejets[source] = rejets.get(source, 0) + n
         regles[regle] = regles.get(regle, 0) + n
+        if "doublon" not in regle:
+            hors_doublons[source] = hors_doublons.get(source, 0) + n
     for source in sorted(set(gardes) | set(rejets)):
         garde, rejet = gardes.get(source, 0), rejets.get(source, 0)
         m.ajouter("gazette_source_articles_24h", "Articles gardés en 24 h", garde, source=source)
         m.ajouter("gazette_source_taux_rejet", "Part des articles rejetés en 24 h",
                   round(rejet / (garde + rejet), 3), source=source)
+        defauts = hors_doublons.get(source, 0)
+        if garde + defauts >= VOLUME_MIN_TAUX:
+            m.ajouter("gazette_source_taux_rejet_hors_doublons",
+                      "Part rejetée en 24 h, doublons exclus",
+                      round(defauts / (garde + defauts), 3), source=source)
     for regle, n in sorted(regles.items()):
         m.ajouter("gazette_rejets_24h", "Rejets en 24 h par règle", n, regle=regle)
 

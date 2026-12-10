@@ -138,11 +138,40 @@ services:
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
+      - --web.external-url=http://localhost:9090
     ports:
       - "9090:9090"
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alertes.yml:/etc/prometheus/alertes.yml:ro
       - prometheus_data:/prometheus
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    container_name: gazette-alertmanager
+    profiles: ["monitoring"]
+    environment:
+      SMTP_HOST: ${ALERTE_SMTP_HOST:-localhost}
+      SMTP_PORT: ${ALERTE_SMTP_PORT:-587}
+      SMTP_USER: ${ALERTE_SMTP_USER:-}
+      SMTP_PASSWORD: ${ALERTE_SMTP_PASSWORD:-}
+      MAIL_FROM: ${ALERTE_MAIL_FROM:-}
+      MAIL_TO: ${ALERTE_MAIL_TO:-personne@localhost}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        printf '%s' "$$SMTP_PASSWORD" | tr -d ' ' > /tmp/smtp_password
+        sed -e "s|__SMTP_HOST__|$$SMTP_HOST|" -e "s|__SMTP_PORT__|$$SMTP_PORT|" \
+            -e "s|__SMTP_USER__|$$SMTP_USER|" -e "s|__MAIL_FROM__|$${MAIL_FROM:-$$SMTP_USER}|" \
+            -e "s|__MAIL_TO__|$$MAIL_TO|" /etc/alertmanager/modele.yml > /tmp/alertmanager.yml
+        exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager --web.external-url=http://localhost:9093
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - ./infra/alertmanager/alertmanager.yml:/etc/alertmanager/modele.yml:ro
+      - alertmanager_data:/alertmanager
+    restart: unless-stopped
 
   grafana:
     image: grafana/grafana:13.2.4
@@ -171,4 +200,5 @@ volumes:
   postgres_data:
   hf_cache:
   prometheus_data:
+  alertmanager_data:
   grafana_data:

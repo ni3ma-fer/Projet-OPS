@@ -1,0 +1,40 @@
+# Alertes (TD 8). Chacune décrit un symptôme vu par le lecteur ou l'exploitant,
+# et renvoie à sa section de docs/runbook.md. Testées par alertes_test.yml (promtool).
+groups:
+  - name: gazette
+    rules:
+      - alert: EditionNonPubliee
+        expr: gazette_publication_en_retard == 1
+        for: 1m
+        labels: {severity: critique}
+        annotations:
+          summary: "Pas d'édition publiée à 7 h 30"
+          runbook: "docs/runbook.md, section A"
+      - alert: CollecteArretee
+        expr: time() - gazette_collecte_derniere_reussite_timestamp_seconds > 7200
+        for: 10m
+        labels: {severity: critique}
+        annotations:
+          summary: "Aucune collecte réussie depuis 2 h"
+          runbook: "docs/runbook.md, section B"
+      - alert: RejetsSourceEleves
+        expr: gazette_source_taux_rejet_hors_doublons > 0.5
+        for: 15m
+        labels: {severity: avertissement}
+        annotations:
+          summary: "Plus de 50 % de rejets (hors doublons) sur {{ $labels.source }}"
+          runbook: "docs/runbook.md, section C"
+      - alert: BaseInjoignable
+        expr: gazette_base_up == 0
+        for: 1m
+        labels: {severity: critique}
+        annotations:
+          summary: "La base de données ne répond pas"
+          runbook: "docs/runbook.md, section D"
+      - alert: SupervisionAveugle
+        expr: up{job="gazette"} == 0
+        for: 2m
+        labels: {severity: critique}
+        annotations:
+          summary: "Les métriques de la gazette ne sont plus lues : les autres alertes sont muettes"
+          runbook: "docs/runbook.md, section E"

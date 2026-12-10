@@ -1,0 +1,26 @@
+# promtool test rules : chaque alerte sonne quand il faut, et se tait sinon.
+rule_files: [alertes.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - {series: 'gazette_publication_en_retard', values: '0 0 1x200'}
+      - {series: 'gazette_base_up', values: '1 1 0x200'}
+      - {series: 'gazette_source_taux_rejet_hors_doublons{source="A"}', values: '0.9x200'}
+      - {series: 'gazette_source_taux_rejet_hors_doublons{source="B"}', values: '0.4x200'}
+      - {series: 'gazette_collecte_derniere_reussite_timestamp_seconds', values: '0x200'}
+      - {series: 'up{job="gazette"}', values: '1x200'}
+    promql_expr_test:
+      - expr: count(ALERTS{alertstate="firing"})
+        eval_time: 1m
+        exp_samples: []
+      - expr: sum by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 20m
+        exp_samples:
+          - {labels: '{alertname="BaseInjoignable"}', value: 1}
+          - {labels: '{alertname="EditionNonPubliee"}', value: 1}
+          - {labels: '{alertname="RejetsSourceEleves"}', value: 1}
+      - expr: sum by (alertname) (ALERTS{alertstate="firing", alertname="CollecteArretee"})
+        eval_time: 140m
+        exp_samples:
+          - {labels: '{alertname="CollecteArretee"}', value: 1}
