@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 
-from gazette.exporteur import Metriques, conformite_brut, page, publication
+from gazette.exporteur import (
+    Metriques,
+    conformite_brut,
+    page,
+    publication,
+    slo_publication,
+)
 
 APRES_7H30 = datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc)
 AVANT_7H30 = datetime(2026, 12, 10, 5, 0, tzinfo=timezone.utc)
@@ -75,3 +82,15 @@ def test_fichier_illisible_la_page_est_servie_quand_meme(tmp_path) -> None:
     texte = page(tmp_path, APRES_7H30, base_coupee, base_coupee)
     assert "gazette_fichiers_up 0" in texte
     assert "gazette_publication_aujourdhui 1" in texte
+
+
+def test_slo_publication_avant_7h30(tmp_path) -> None:
+    for jour, heure in (("2026-12-09", 6), ("2026-12-10", 12)):  # 7 h et 13 h à Paris
+        archive = tmp_path / f"{jour}.html"
+        archive.write_text("x", encoding="utf-8")
+        publie = datetime.fromisoformat(f"{jour}T{heure:02d}:00:00+00:00").timestamp()
+        os.utime(archive, (publie, publie))
+    m = Metriques()
+    slo_publication(m, tmp_path, datetime(2026, 12, 10, 14, 0, tzinfo=timezone.utc))
+    assert "gazette_slo_publication_jours 2" in m.texte()
+    assert "gazette_slo_publication_part 0.5" in m.texte()

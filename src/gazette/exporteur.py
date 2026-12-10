@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import perf_counter
 
 from gazette.edition import fuseau_paris
 
@@ -89,6 +90,29 @@ def conformite_brut(m: Metriques, brut: Path, maintenant: datetime) -> None:
                     en_trop += sum(1 for _ in f)
     m.ajouter("gazette_conformite_bruts_hors_retention",
               "Items bruts au-delà de la rétention de 48 h", en_trop)
+
+
+def slo_publication(m: Metriques, editions: Path, maintenant: datetime) -> None:
+    """Part des jours des 30 derniers où l'édition était en ligne avant 7 h 30."""
+    zone = fuseau_paris()
+    local = maintenant.astimezone(zone)
+    archives = {a.stem: a for a in editions.glob("????-??-??.html")}
+    if not archives:
+        return
+    jour = max(date.fromisoformat(min(archives)), local.date() - timedelta(days=29))
+    mesures = tenus = 0
+    while jour <= local.date():
+        limite = datetime.combine(jour, HEURE_LIMITE, tzinfo=zone)
+        archive = archives.get(jour.isoformat())
+        a_temps = archive is not None and archive.stat().st_mtime <= limite.timestamp()
+        if a_temps or maintenant >= limite:  # avant 7 h 30, le jour n'est pas encore jugé
+            mesures += 1
+            tenus += a_temps
+        jour += timedelta(days=1)
+    m.ajouter("gazette_slo_publication_jours", "Jours mesurés pour le SLO de publication", mesures)
+    if mesures:
+        m.ajouter("gazette_slo_publication_part", "Part des jours publiés avant 7 h 30",
+                  round(tenus / mesures, 3))
 
 
 # ---- Base métier ----
@@ -196,7 +220,12 @@ def _ouvrir(variable: str):
 
 def page(data: Path, maintenant: datetime, ouvrir=None, ouvrir_airflow=None) -> str:
     m = Metriques()
+    debut = perf_counter()
     _depuis_base(m, "gazette_base_up", ouvrir or _ouvrir("DATABASE_URL"), base_metier)
+    m.ajouter("gazette_base_requetes_duree_secondes", "Connexion et requêtes de supervision",
+              round(perf_counter() - debut, 4))
+    m.ajouter("gazette_cout_euros", "Coût des crédits cloud consommés",
+              float(os.getenv("COUT_CLOUD_EUROS") or 0))
     _depuis_base(m, "gazette_airflow_base_up",
                  ouvrir_airflow or _ouvrir("AIRFLOW_DB_URL"), durees_taches)
     lisibles = True
@@ -212,6 +241,7 @@ def page(data: Path, maintenant: datetime, ouvrir=None, ouvrir_airflow=None) -> 
                               "erreur": str(erreur)[:200]}), flush=True)
 
     depuis_fichiers(lambda: publication(m, data / "editions", maintenant))
+    depuis_fichiers(lambda: slo_publication(m, data / "editions", maintenant))
     depuis_fichiers(lambda: conformite_brut(m, data / "raw" / "articles_bruts", maintenant))
     for nom in ("edition.prom", "qualite.prom"):
         fichier = data / "metriques" / nom
