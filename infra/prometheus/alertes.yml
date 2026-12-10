@@ -31,6 +31,13 @@ groups:
         annotations:
           summary: "La base de données ne répond pas"
           runbook: "docs/runbook.md, section D"
+      - alert: OrdonnanceurArrete
+        expr: time() - gazette_ordonnanceur_dernier_signe_timestamp_seconds > 300
+        for: 2m
+        labels: {severity: critique}
+        annotations:
+          summary: "L'ordonnanceur Airflow ne répond plus : plus de collecte ni d'édition"
+          runbook: "docs/runbook.md, section B"
       - alert: SupervisionAveugle
         expr: up{job="gazette"} == 0
         for: 2m

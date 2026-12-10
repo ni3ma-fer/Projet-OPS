@@ -43,3 +43,17 @@
 - 13 tables sur 13 avec le même nombre de lignes qu'en service (5 300 articles propres, 74 runs) ; 1 édition récupérée ;
 - ce qui manque : base d'Airflow (historique des runs), `data/raw`, `data/etat`, `.env`, rôles et mots de passe (le rôle de lecture est recréé par `db-roles`) ;
 - limite : la sauvegarde est sur le même disque que la base.
+
+**Panne simulée : base coupée** (`scripts/exercice_panne.sh`).
+
+| | Essai 1 | Essai 2, après correction |
+|---|---|---|
+| Coupure | 13:21:38 | 13:56:08 |
+| Alerte `BaseInjoignable` | 13:23:38 (120 s) | 13:58:33 (145 s) |
+| Base relancée à la main (runbook D) | 13:24:26 | après l'alerte |
+| Alerte résolue | vers 13:25:30 | 14:00:36 (panne totale 268 s) |
+| Collecte repartie | 13:27:34, après `docker compose restart airflow` | 14:00:53, sans geste |
+
+- Découverte de l'essai 1 : base revenue, mais Airflow restait « Up » sans travailler (run bloqué en `queued`). Aucune alerte avant `CollecteArretee`, soit plus de 2 h : l'édition de 7 h pouvait être manquée.
+- Corrections : contrôle de santé qui relance Airflow après 5 échecs de suite (1 redémarrage automatique à l'essai 2) ; alerte `OrdonnanceurArrete` ; runbook B.
+- Aussi ajouté : plafond de 500 articles par flux, pour une source qui en renverrait des milliers (testé avec 10 000).

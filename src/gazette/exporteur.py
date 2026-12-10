@@ -201,6 +201,12 @@ def durees_taches(m: Metriques, conn) -> None:
         for dag, tache, duree in cur.fetchall():
             m.ajouter("gazette_etape_duree_secondes", "Durée de la dernière exécution",
                       round(duree, 2), dag=dag, etape=tache)
+        cur.execute("SELECT EXTRACT(EPOCH FROM max(latest_heartbeat)) FROM job "
+                    "WHERE job_type = 'SchedulerJob'")
+        for (battement,) in cur.fetchall():
+            m.ajouter("gazette_ordonnanceur_dernier_signe_timestamp_seconds",
+                      "Dernier signe de vie de l'ordonnanceur Airflow",
+                      None if battement is None else int(battement))
 
 
 def _depuis_base(m: Metriques, nom_up: str, ouvrir, remplir) -> None:

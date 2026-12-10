@@ -10,6 +10,7 @@ tests:
       - {series: 'gazette_source_taux_rejet_hors_doublons{source="B"}', values: '0.4x200'}
       - {series: 'gazette_collecte_derniere_reussite_timestamp_seconds', values: '0x200'}
       - {series: 'up{job="gazette"}', values: '1x200'}
+      - {series: 'gazette_ordonnanceur_dernier_signe_timestamp_seconds', values: '0x200'}
     promql_expr_test:
       - expr: count(ALERTS{alertstate="firing"})
         eval_time: 1m
@@ -19,6 +20,7 @@ tests:
         exp_samples:
           - {labels: '{alertname="BaseInjoignable"}', value: 1}
           - {labels: '{alertname="EditionNonPubliee"}', value: 1}
+          - {labels: '{alertname="OrdonnanceurArrete"}', value: 1}
           - {labels: '{alertname="RejetsSourceEleves"}', value: 1}
       - expr: sum by (alertname) (ALERTS{alertstate="firing", alertname="CollecteArretee"})
         eval_time: 140m

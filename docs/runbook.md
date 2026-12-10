@@ -38,7 +38,9 @@ Réparé quand : « Publiée ? » affiche OUI sur le tableau de bord.
 
 Ne jamais contourner un autre contrôle que l'heure limite : une édition fausse est pire qu'une édition absente.
 
-## B. CollecteArretee — aucune collecte réussie depuis 2 h
+## B. CollecteArretee ou OrdonnanceurArrete — plus de collecte
+
+**Ordonnanceur arrêté, ou runs bloqués en `queued`** (vu après une coupure de la base, le 10/12) : `docker compose restart airflow`. Le conteneur peut rester « Up » alors qu'Airflow ne travaille plus.
 
 ```bash
 docker compose ps airflow
@@ -78,7 +80,7 @@ docker compose up -d postgres
 - **Base pleine** (`No space left on device` dans les logs) : `docker system df`, puis `docker image prune`. Ne jamais supprimer le volume `postgres_data`.
 - **Données perdues ou corrompues** : restaurer la dernière sauvegarde (section G).
 
-Réparé quand : `gazette_base_up 1`. Puis relancer la collecte (section B).
+Réparé quand : `gazette_base_up 1`. Airflow utilise le même serveur PostgreSQL : vérifier `docker compose ps -a airflow` et le relancer s'il est arrêté (`docker compose up -d airflow`), puis relancer la collecte (section B).
 
 ## E. SupervisionAveugle — les métriques ne sont plus lues
 
@@ -115,3 +117,11 @@ docker compose --profile monitoring up -d      # redémarre Airflow et recrée l
 ```
 
 Pas dans la sauvegarde : la base d'Airflow (historique des runs), `data/raw` (48 h), `data/etat`, le fichier `.env` et les mots de passe.
+
+## H. Une source renvoie des milliers d'articles
+
+Au-delà de 500 items par flux et par passage, le reste est ignoré (ligne `flux_tronque` dans les logs d'Airflow). Les doublons sont ensuite rejetés au nettoyage. Si le flux est devenu aberrant, désactiver la source dans `sources.csv`.
+
+## Exercice de panne
+
+`bash scripts/exercice_panne.sh` coupe la base, chronomètre l'alerte, puis attend la réparation (section D).
