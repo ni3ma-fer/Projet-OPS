@@ -18,6 +18,7 @@ Logique dans src/gazette/matin.py et livraison.py (testée sans Airflow).
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -53,7 +54,8 @@ with DAG(
     def livrer_edition(regroupement: dict) -> dict:
         """Génère, contrôle, publie. Échoue (rouge) si un contrôle bloquant est en échec."""
         cfg = charger_config()
-        with connexion() as conn:
+        # rôle en lecture seule : l'édition ne peut rien modifier en base
+        with connexion(os.getenv("DATABASE_URL_LECTURE")) as conn:
             rapport = livrer(
                 lambda: generer(conn, fraicheur_heures=cfg["fraicheur_heures"]),
                 dossier_editions(),

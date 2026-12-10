@@ -219,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     with connexion() as conn:
         regroupement = preparer_regroupement(conn, forcer=args.forcer_regroupement)
     journaliser(regroupement)
-    with connexion() as conn:
+    with connexion(os.getenv("DATABASE_URL_LECTURE")) as conn:  # lecture seule
         rapport = livrer(
             lambda: generer(conn, fraicheur_heures=cfg["fraicheur_heures"]),
             dossier,
