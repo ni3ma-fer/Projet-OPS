@@ -56,6 +56,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-gazette}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       DATABASE_URL_LECTURE: postgresql://gazette_lecture:${GRAFANA_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       SOURCES_CSV: /opt/airflow/sources.csv
+      JOURNAUX_DIR: /opt/airflow/data/journaux
       RAW_DATA_DIR: /opt/airflow/data/raw
       STATE_DIR: /opt/airflow/data/etat
       # Qualite (TD 4) : rapport du jour, metriques pour le TD 8, alerte par mail (et webhook optionnel)
@@ -123,6 +124,7 @@ services:
       DATABASE_URL: postgresql://gazette_lecture:${GRAFANA_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       AIRFLOW_DB_URL: postgresql://gazette_lecture:${GRAFANA_DB_PASSWORD}@postgres:5432/airflow
       DATA_DIR: /app/data
+      COUT_CLOUD_EUROS: ${COUT_CLOUD_EUROS:-0}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

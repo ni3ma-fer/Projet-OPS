@@ -26,7 +26,7 @@ Contrainte du projet : budget zéro. Le seul crédit prévu est **Azure for Stud
 
 Choix : **A**. Même technologie qu'en local, donc rien à réapprendre, et on peut reproduire un incident sur son poste. Option B écartée, pas pour le prix mais parce qu'elle obligerait à remplacer Airflow, qui est l'objet du module.
 
-Point à mesurer avant de déployer : la mémoire réellement utilisée pendant un regroupement (`docker stats` pendant `python -m gazette.matin --forcer-regroupement`). Si elle dépasse environ 3 Go, il faut la taille au-dessus (B2s v2, 8 Go, environ 69 $ par mois en France Central), ce qui change complètement le budget.
+**Mesure faite le 10/12 (TD 8) :** Airflow monte à 3,4 Go pendant un regroupement, et environ 3,9 Go avec tous les conteneurs, sans compter le système. La machine de 4 Go ne suffit donc pas : il faut la taille **8 Go** (type B2ms), 0,0944 $ l'heure en France Central, soit environ **69 $ par mois**. Ce prix et ceux d'Azure Monitor ont été relevés le 10/12 sur des sites tiers : à confirmer au calculateur Azure avant de déployer. La ligne B2s du tableau et du budget est à lire avec cette correction : le crédit de 100 $ couvre environ **1 mois et demi** s'il reste allumé en permanence.
 
 ## Base de données
 
@@ -45,12 +45,29 @@ Choix : **A**, avec une sauvegarde quotidienne. Limite assumée : si la VM dispa
 | B. nginx sur la même VM | 0 de plus | moyen : la VM devient un point d'exposition public | écartée |
 | C. Azure Static Web Apps | offre gratuite | faible, mais déploiement par dépôt Git, moins adapté à une publication quotidienne par script | écartée |
 
-Choix : **A**. L'édition est un fichier HTML sans donnée personnelle, donc elle peut être publique. La VM n'a ainsi aucun port web ouvert (seulement l'administration, restreinte).
+Choix : **A** sur le plan technique, **mais pas en accès public** : les conditions de la plupart des éditeurs interdisent la rediffusion (voir `docs/exploitation.md`). Tant qu'il n'y a pas d'accord, l'édition reste à accès restreint. À valider avec l'enseignant avant de déployer.
 
 ## Supervision et registre
 
-- **Prometheus et Grafana** sur la même VM, profil `monitoring` du `docker-compose.yml` (TD 8). Écarté : Azure Monitor, facturé au volume de données, donc imprévisible.
+- **Supervision** : Prometheus, Alertmanager et Grafana sur la même VM (comparaison ci-dessous).
 - **Registre** : on garde **ghcr.io**. Écarté : Azure Container Registry (coût fixe mensuel pour un besoin déjà couvert gratuitement).
+
+### Nos outils ou ceux d'Azure (TD 8)
+
+| Critère | Nos outils (retenus) | Azure Monitor et Log Analytics |
+|---|---|---|
+| Coût | 0 en plus de la VM | 5 Go de journaux gratuits par mois, puis environ 2,30 $ par Go (prix catalogue East US) ; alertes facturées en plus |
+| État | en service et testés (alertes reçues, panne simulée) | à refaire |
+| Local et cloud | la même configuration, versionnée dans le dépôt | cloud seulement |
+| Si la VM tombe | **la supervision tombe avec elle** | continue de voir et d'alerter |
+
+Choix : nos outils. Le coût n'est pas l'argument principal, notre volume de journaux tiendrait probablement dans l'offre gratuite. Limite assumée : une VM éteinte n'envoie aucune alerte. Au déploiement, ajouter une alerte Azure « la VM ne répond plus ».
+
+Le tableau de bord affiche le coût consommé : `COUT_CLOUD_EUROS` dans `.env`, 0 tant que tout est local.
+
+## Déploiement
+
+Fait à la fin du module, par choix : le crédit ne couvre qu'environ un mois et demi. Date : **à fixer par l'équipe**.
 
 ## Région
 

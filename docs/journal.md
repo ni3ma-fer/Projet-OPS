@@ -29,7 +29,7 @@
 
 **Limites connues de la qualité des thèmes.** Certains thèmes sont des fourre-tout (accidents, sports) et quelques articles sont à côté de leur thème. Les seuils des contrôles (`config/edition.yaml`) restent à valider par l'équipe.
 
-**Première édition planifiée : 2026-12-08, 07:00.** À compléter demain : statut, heure de publication réelle, durée, lecture de `edition.prom`.
+**Première édition planifiée : 2026-12-08, 07:00.** Pas d'édition les 08 et 09/12 : la machine était éteinte à 7 h.
 
 ## 2026-12-10 — Supervision (TD 8)
 
@@ -57,3 +57,20 @@
 - Découverte de l'essai 1 : base revenue, mais Airflow restait « Up » sans travailler (run bloqué en `queued`). Aucune alerte avant `CollecteArretee`, soit plus de 2 h : l'édition de 7 h pouvait être manquée.
 - Corrections : contrôle de santé qui relance Airflow après 5 échecs de suite (1 redémarrage automatique à l'essai 2) ; alerte `OrdonnanceurArrete` ; runbook B.
 - Aussi ajouté : plafond de 500 articles par flux, pour une source qui en renverrait des milliers (testé avec 10 000).
+
+**État des engagements au 10/12 (à suivre jusqu'au TD 10).**
+
+| Indicateur | Cible | Mesuré |
+|---|---|---|
+| Édition publiée avant 7 h 30 | 95 % des jours | 0 % sur 4 jours (machine éteinte la nuit) |
+| Secrets dans l'historique git | 0 | 0 |
+| Items bruts au-delà de 48 h | 0 | 0 |
+| Extraits de plus de 300 caractères | 0 | 0 |
+
+À retenir : le premier engagement ne peut pas être tenu sur un poste éteint la nuit. C'est l'argument principal pour le déploiement.
+
+## 2026-12-11 : édition refusée, machine démarrée après 7 h
+
+Édition générée à 12 h 20 puis refusée par le seul contrôle `heure_limite` (les 7 autres sont OK : 538 articles, 23 sources, 15 thèmes). La page publiée n'est pas modifiée. Même cause que les jours précédents : le poste est éteint à 7 h.
+
+Journaux avec identifiant de passage vérifiés sur un run manuel de `collecte_sources`. L'évaluation signale une dérive de la silhouette : à revoir si elle se répète le 12/12.
