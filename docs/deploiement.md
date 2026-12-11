@@ -32,6 +32,8 @@ La commande crée les mots de passe, construit les images, démarre les services
 | La supervision | http://localhost:3000, compte `admin`, mot de passe `GRAFANA_ADMIN_PASSWORD` dans `.env` |
 | Les services | `docker compose --profile monitoring ps -a` : `airflow` et `postgres` en `healthy`, aucun `Exited` avec un code autre que 0 |
 
+À la première installation, Airflow lance aussi le créneau de 7 h manqué, alors que la base est encore vide : un run `edition_du_matin` en rouge à cette heure-là est normal.
+
 ## Recevoir les alertes (facultatif)
 
 Sans réglage, aucun mail ne part. Remplir `ALERTE_SMTP_HOST`, `ALERTE_SMTP_USER`, `ALERTE_SMTP_PASSWORD` (mot de passe d'application) et `ALERTE_MAIL_TO` dans `.env`, puis relancer `bash bin/deploy`. Voir `.env.example`.

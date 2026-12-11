@@ -71,7 +71,7 @@ if [ -f data/editions/index.html ]; then
 else
   run_recent() {
     docker compose exec -T postgres psql -U "$(lire POSTGRES_USER)" -d "$(lire POSTGRES_DB)" -tAc \
-      "SELECT count(*) FROM runs_clustering WHERE verdict IS NOT NULL AND execute_le > now() - interval '45 minutes'" |
+      "SELECT count(*) FROM runs_clustering WHERE verdict = 'accepte' AND execute_le > now() - interval '45 minutes'" |
       tr -d '\r'
   }
   if [ "$(run_recent)" = 0 ]; then
@@ -88,7 +88,7 @@ else
     done
   fi
   docker compose exec -T airflow python -m gazette.matin --hors-horaire ||
-    echec "édition refusée : voir data/editions/controles/"
+    echec "édition non publiée : voir le message ci-dessus et data/editions/controles/"
 fi
 
 etape "terminé"
