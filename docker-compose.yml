@@ -53,7 +53,7 @@ services:
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"   # le DAG tourne seul, sans clic
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"   # dev uniquement : pas de login
-      DATABASE_URL: postgresql://${POSTGRES_USER:-gazette}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
+      DATABASE_URL: postgresql://gazette_collecte:${COLLECTE_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       DATABASE_URL_LECTURE: postgresql://gazette_lecture:${GRAFANA_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       SOURCES_CSV: /opt/airflow/sources.csv
       JOURNAUX_DIR: /opt/airflow/data/journaux
@@ -98,7 +98,7 @@ services:
     image: gazette:dev
     container_name: gazette-pipeline
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-gazette}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
+      DATABASE_URL: postgresql://gazette_collecte:${COLLECTE_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       RAW_DATA_DIR: /app/data/raw
       OUTPUT_DIR: /app/data/editions
       CLUSTERING_CONFIG: /app/config/clustering.yaml
@@ -108,6 +108,21 @@ services:
       - ./config:/app/config:ro
       - ./data:/app/data
       - hf_cache:/app/hf_cache
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-roles:
+        condition: service_completed_successfully
+
+  migrations:   # crée ou met à jour les tables avec le compte propriétaire, puis s'arrête
+    image: gazette:dev   # construite par le service pipeline
+    pull_policy: never
+    container_name: gazette-migrations
+    mem_limit: 256m
+    cpus: 0.5
+    command: ["python", "-m", "gazette.migrations"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-gazette}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
     depends_on:
       postgres:
         condition: service_healthy
@@ -155,12 +170,13 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGDATABASE: ${POSTGRES_DB:-gazette}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?définir GRAFANA_DB_PASSWORD dans .env}
-    entrypoint: ["sh", "-c", 'psql -v ON_ERROR_STOP=1 -v mdp="$$GRAFANA_DB_PASSWORD" -v base="$$PGDATABASE" -f /roles.sql']
+      COLLECTE_DB_PASSWORD: ${COLLECTE_DB_PASSWORD:?définir COLLECTE_DB_PASSWORD dans .env}
+    entrypoint: ["sh", "-c", 'psql -v ON_ERROR_STOP=1 -v mdp="$$GRAFANA_DB_PASSWORD" -v mdp_collecte="$$COLLECTE_DB_PASSWORD" -v base="$$PGDATABASE" -f /roles.sql']
     volumes:
       - ./infra/postgres/roles.sql:/roles.sql:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrations:
+        condition: service_completed_successfully
 
   scan-secrets:   # scanne l'historique git, écrit le résultat pour le tableau de bord
     image: ghcr.io/gitleaks/gitleaks:v8.30.1

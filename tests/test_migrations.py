@@ -2,7 +2,7 @@
 
 import pytest
 
-from gazette.migrations import DOSSIER, lister
+from gazette.migrations import DOSSIER, appliquer, lister
 
 COLONNES_ENONCE = [
     "nom", "type", "url_flux", "actif", "derniere_reussite",
@@ -33,3 +33,26 @@ def test_numero_en_double_refuse(tmp_path):
     (tmp_path / "001_b.sql").write_text("SELECT 1;")
     with pytest.raises(ValueError, match="double"):
         lister(tmp_path)
+
+
+class _BaseAJour:
+    """Base deja migree : note les requetes recues."""
+
+    def __init__(self):
+        self.requetes = []
+
+    def execute(self, sql, params=None):
+        self.requetes.append(sql)
+        return self
+
+    def fetchone(self):
+        return ("schema_migrations",)
+
+    def __iter__(self):
+        return iter([(version,) for version, _ in lister()])
+
+
+def test_base_a_jour_aucune_creation_de_table():
+    conn = _BaseAJour()
+    assert appliquer(conn) == []
+    assert not any("CREATE" in sql for sql in conn.requetes)
