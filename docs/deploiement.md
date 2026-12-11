@@ -34,6 +34,17 @@ La commande crée les mots de passe, construit les images, démarre les services
 
 À la première installation, Airflow lance aussi le créneau de 7 h manqué, alors que la base est encore vide : un run `edition_du_matin` en rouge à cette heure-là est normal.
 
+## Temps de reconstruction mesurés
+
+De `bash bin/deploy prod` sur un clone neuf jusqu'à la première édition publiée (volumes vides, aucun `.env`).
+
+| Date | Machine | Total | Images | Services et Airflow | Collecte, modèle, édition | Remarque |
+|---|---|---|---|---|---|---|
+| 11/12/2026 | poste d'Ervin (auteur) | **7 min 44 s** | 244 s | 98 s | 119 s | images de base déjà en cache : temps optimiste ; 654 articles, 23 sources, 15 thèmes |
+| _à faire_ | poste d'un membre qui n'a pas écrit le script | | | | | seul avec ce guide |
+
+Le premier essai (11/12) a échoué après 428 s : sur une base vide, la version du modèle était recalée définitivement. Corrigé dans `gazette.cycle` (voir `tests/test_cycle.py`).
+
 ## Recevoir les alertes (facultatif)
 
 Sans réglage, aucun mail ne part. Remplir `ALERTE_SMTP_HOST`, `ALERTE_SMTP_USER`, `ALERTE_SMTP_PASSWORD` (mot de passe d'application) et `ALERTE_MAIL_TO` dans `.env`, puis relancer `bash bin/deploy`. Voir `.env.example`.
