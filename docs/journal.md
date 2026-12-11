@@ -81,11 +81,20 @@ Journaux avec identifiant de passage vérifiés sur un run manuel de `collecte_s
 
 **Reconstruction de zéro.** Premier essai en échec : sur une base vide, la version du modèle était recalée définitivement et plus aucune édition n'aurait été publiée. Corrigé ; second essai : 7 min 44 s jusqu'à l'édition publiée.
 
-**Alertes reçues depuis la mise en service (relevé du 11/12, à compléter avant le TD 9).**
+**Alertes reçues depuis la mise en service** (17 mails relevés le 11/12 à 18 h, heures de Paris ; à compléter avant le TD 9).
 
-| Date | Alerte | Cause | Geste |
+| Date | Alerte (mail) | Cause | Suite |
 |---|---|---|---|
-| 30/11 | contrôle de qualité (mail) | essais des contrôles du TD 4 et premiers rejets | règles ajustées (`docs/qualite.md`) |
-| 10/12, vers 13 h 08 | `EditionNonPubliee` | pas d'édition ce jour (essai refusé par `heure_limite`) | aucun : poste éteint à 7 h |
-| 10/12, 13 h 23 et 13 h 58 | `BaseInjoignable` | panne simulée | runbook D, puis reprise automatique |
+| 30/11, 12 h 04 | contrôle de qualité `test_alerte` | test déclenché à la main | aucune |
+| 30/11, 12 h 06 | `aucun_titre_vide` et `taux_rejet_par_source` | seuil de rejet abaissé à 0,01 pour déclencher l'alerte (`docs/qualite.md`) ; un titre vide | essai réussi |
+| 10/12, 11 h 55 | évaluation du regroupement recalée | run sur 0 article | thèmes en base inchangés ; même cause que l'échec de reconstruction du 11/12, corrigée |
+| 10 et 11/12 | `EditionNonPubliee` : 6 mails, 4 résolutions | pas d'édition du jour après 7 h 30 (poste éteint à 7 h, exercices) | runbook section A |
+| 10/12 | `BaseInjoignable` : 2 mails, 2 résolutions | panne simulée | runbook, reprise automatique |
+
+Prometheus compte, sur 7 jours (`scripts/historique_alertes.py`), 9 épisodes d'`EditionNonPubliee` et de `BaseInjoignable`, dont 7 d'`EditionNonPubliee`. Chaque redémarrage de la pile coupe et rouvre l'épisode : ce ne sont pas 7 incidents distincts. Aucun mail depuis le 11/12 à 12 h 52 alors que l'alerte a repris l'après-midi : probablement le délai de rappel de 12 h d'Alertmanager (**à vérifier** dans ses journaux).
+
+**Constats des vérifications du 11/12 à 18 h 11.**
+
+- Dérive : un seul écart, `main` non protégée.
+- Sud Ouest répond 403 : dernier succès le 07/12, 6 échecs consécutifs au relevé de 12 h 19. L'éditeur a aussi une réserve contre la fouille de textes (`sources.csv`). **Décision d'équipe à prendre** : désactiver la source ; aucun contournement.
 

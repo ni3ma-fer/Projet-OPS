@@ -9,13 +9,14 @@ sql() { docker compose exec -T postgres psql -U "$(lire POSTGRES_USER)" -d "$(li
 echo "== Vers les sources (TLS, certificat vérifié) et vers le serveur de mail"
 docker compose exec -T airflow python - <<'PY'
 import os, smtplib, ssl, urllib.request
+from gazette.collect import USER_AGENT
 from gazette.sources import lire_sources
 
 ok, autres = 0, []
 for s in lire_sources():
     url, nom = s["url"], s["nom"]
     try:
-        requete = urllib.request.Request(url, headers={"User-Agent": "gazette-verification"})
+        requete = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(requete, timeout=15) as r:
             if r.geturl().startswith("https://"):
                 ok += 1

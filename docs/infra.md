@@ -124,17 +124,17 @@ L'estimation de 40 à 45 $ plus haut portait sur la B2s de 4 Go, trop petite : e
 
 ## Chiffrement (TD 9)
 
-Vérification : `bash scripts/verif_chiffrement.sh`.
+Vérification : `bash scripts/verif_chiffrement.sh`, lancée le 11/12/2026 à 18 h 11. Six ports publiés, tous sur `127.0.0.1`.
 
 | Liaison ou donnée | Chiffré ? | Constat |
 |---|---|---|
-| Vers les sources RSS | oui, TLS | les 24 adresses de `sources.csv` sont en `https`, certificat vérifié par défaut (`urllib`) |
-| Vers le serveur de mail (alertes) | oui, STARTTLS ou TLS | imposé dans `gazette.controles` ; Alertmanager exige TLS par défaut |
-| Entre les services et la base | **non** | réseau Docker interne à la machine ; Grafana a `sslmode: disable` |
+| Vers les sources RSS | oui, TLS | 23 sources lues en HTTPS avec certificat vérifié ; la 24e (Sud Ouest) répond 403 |
+| Vers le serveur de mail (alertes) | oui, STARTTLS ou TLS | `smtp.gmail.com:587` en TLS 1.3 depuis le conteneur ; Alertmanager exige TLS par défaut |
+| Entre les services et la base | **non** | `ssl = off` ; 8 connexions réseau en clair, 0 chiffrée ; réseau Docker interne à la machine |
 | Vers l'édition | sans objet | fichier local, pas servi sur le réseau ; HTTPS obligatoire au déploiement |
 | Interfaces Airflow, Grafana, Prometheus | **non** (HTTP) | accessibles seulement depuis le poste (`127.0.0.1`) |
-| Base au repos | selon le disque | pas de chiffrement par PostgreSQL ; mots de passe stockés hachés |
-| Sauvegardes au repos | **non** | fichiers `pg_dump` lisibles, sur le même disque que la base |
+| Base au repos | selon le disque | pas de chiffrement par PostgreSQL ; mots de passe hachés (`scram-sha-256`) |
+| Sauvegardes au repos | **non** | fichier `pg_dump` lisible (`PGDMP`), sur le même disque que la base |
 
 Risque accepté en local : pas de données personnelles, rien d'exposé sur le réseau. Avant un déploiement : disque chiffré par Azure à vérifier, sauvegardes copiées hors de la VM et chiffrées.
 
