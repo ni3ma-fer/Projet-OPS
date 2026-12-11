@@ -13,6 +13,14 @@ Tableau de bord : http://localhost:3000, « La gazette ». Alertes en cours : ht
 
 Après la réparation : attendre le mail `RESOLVED`, puis noter l'incident dans `docs/journal.md` (heure de l'alerte, cause, geste, heure du retour).
 
+## Qui prévenir
+
+| Quand | Qui |
+|---|---|
+| À la réception de l'alerte | le responsable de la semaine (`docs/exploitation.md`) ; le mail d'alerte arrive à Ervin |
+| Pas résolu en 30 minutes, ou édition menacée pour 7 h 30 | les autres membres de l'équipe (Arnaud, Naim) |
+| Réclamation d'un éditeur, ou doute sur la conformité | arrêter la source concernée, puis prévenir l'enseignant |
+
 ## A. EditionNonPubliee — « il est 7 h 12 (ou 7 h 30) et l'édition n'est pas là »
 
 La page de la veille reste en ligne : le lecteur voit une édition ancienne, pas une page cassée.
