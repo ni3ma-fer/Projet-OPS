@@ -25,8 +25,8 @@ Règle : **rien n'existe qui ne soit dans le dépôt**. Un geste manuel qui rest
 | Changer un mot de passe de base déjà créée | `bin/secrets rotation` | fait |
 | `grafana cli admin reset-admin-password` | repris par `bin/secrets rotation` | fait |
 | `chmod` sur `data/` (deux conteneurs, deux uid) | un seul utilisateur et le service `droits` | fait |
-| `docker compose up --build`, avec ou sans supervision | `bin/deploy` | à faire |
-| `docker compose restart prometheus` après un changement de règles | `bin/deploy` recharge la configuration | à faire |
+| `docker compose up --build`, avec ou sans supervision | `bin/deploy` | fait |
+| `docker compose restart prometheus` après un changement de règles | `bin/deploy` recrée Prometheus, Alertmanager et Grafana | fait |
 | Protection de `main` sur GitHub | `infra/github/` ; à appliquer par le propriétaire du dépôt | code écrit, pas appliqué |
 | Droits d'écriture des Actions | déjà dans `.github/workflows/ci.yml` (`permissions`) : aucun réglage à la main | fait |
 | Mot de passe d'application Gmail | reste manuel (compte Google) : procédure dans `docs/deploiement.md` | à documenter |
@@ -37,7 +37,7 @@ Règle : **rien n'existe qui ne soit dans le dépôt**. Un geste manuel qui rest
 
 | Constat | Effet |
 |---|---|
-| `container_name` et ports fixes dans `docker-compose.yml` | impossible de monter une copie à côté de l'environnement en service sur la même machine |
-| `SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"` écrit en dur | différence dev/prod qui n'est pas une variable |
-| Images `gazette:dev` construites sur place | la prod ne peut pas choisir une image publiée par la CI |
+| `container_name` et ports fixes | réglé : `GAZETTE_PREFIXE` et `PORT_*` |
+| connexion Airflow désactivée en dur | réglé : `AIRFLOW_SANS_LOGIN` |
+| images construites sur place | réglé : `GAZETTE_IMAGE` et `GAZETTE_AIRFLOW_IMAGE` (pas encore testé : aucune image publiée) |
 | `POSTGRES_PASSWORD` et `AIRFLOW_DB_PASSWORD` publiés dans l'historique git | réglé le 11/12 par rotation (`docs/exploitation.md`) |

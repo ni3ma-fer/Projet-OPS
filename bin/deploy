@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Une commande reconstruit tout (TD 9). Voir docs/deploiement.md.
+#
+#   bash bin/deploy          garde l'environnement écrit dans .env (dev au premier lancement)
+#   bash bin/deploy prod     connexion Airflow exigée
+#   bash bin/deploy dev      sans connexion Airflow
+#
+# Rejouable : sur une installation existante, il met à jour sans toucher aux données.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+DEBUT=$SECONDS
+etape() { echo; echo "[deploy] +$((SECONDS - DEBUT)) s : $*"; }
+echec() { echo "[deploy] ÉCHEC après $((SECONDS - DEBUT)) s : $*" >&2; exit 1; }
+lire() { { grep "^$1=" .env || true; } | head -n 1 | cut -d= -f2- | tr -d '\r'; }
+ecrire() {
+  if grep -q "^$1=" .env; then sed "s|^$1=.*|$1=$2|" .env >.env.tmp && mv .env.tmp .env
+  else printf '\n%s=%s\n' "$1" "$2" >>.env; fi
+}
+
+case "${1:-}" in '' | dev | prod) ;; *) echo "usage : bash bin/deploy [dev|prod]" >&2; exit 2 ;; esac
+
+etape "prérequis"
+for outil in docker git openssl; do command -v "$outil" >/dev/null || echec "$outil est introuvable"; done
+docker info >/dev/null 2>&1 || echec "Docker ne répond pas : lancer Docker Desktop"
+docker compose version >/dev/null 2>&1 || echec "il faut Docker Compose v2"
+
+etape "secrets et environnement"
+if [ ! -f .env ]; then
+  projet=${COMPOSE_PROJECT_NAME:-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')}
+  if docker volume inspect "${projet}_postgres_data" >/dev/null 2>&1; then
+    echec "pas de .env, mais une base « ${projet}_postgres_data » existe déjà. Cloner dans un dossier d'un autre nom, ou remettre le .env d'origine."
+  fi
+fi
+bash bin/secrets init
+[ -n "${1:-}" ] && ecrire GAZETTE_ENV "$1"
+case "$(lire GAZETTE_ENV)" in
+  prod) ecrire AIRFLOW_SANS_LOGIN False ;;
+  *) ecrire AIRFLOW_SANS_LOGIN True ;;
+esac
+echo "environnement : $(lire GAZETTE_ENV)"
+mkdir -p data dags
+export COMPOSE_PROFILES=monitoring
+# Sans cela, chaque construction change l'identifiant de l'image même à contenu égal.
+export BUILDX_NO_DEFAULT_ATTESTATIONS=1
+prefixe=${GAZETTE_PREFIXE:-$(lire GAZETTE_PREFIXE)}; prefixe=${prefixe:-gazette}
+
+etape "images"
+case "$(lire GAZETTE_IMAGE)" in
+  ghcr.io/*) docker compose pull pipeline airflow ;;
+  *) docker compose build ;;
+esac
+
+etape "démarrage des services"
+docker compose up -d --no-build --remove-orphans
+# Ces trois services ne relisent pas leurs fichiers montés tout seuls.
+docker compose up -d --no-build --force-recreate --no-deps prometheus alertmanager grafana
+
+etape "attente d'Airflow (1 à 5 min)"
+limite=$((SECONDS + 600))
+until [ "$(docker inspect -f '{{.State.Health.Status}}' "$prefixe-airflow" 2>/dev/null)" = healthy ]; do
+  [ $SECONDS -lt $limite ] || echec "Airflow n'est pas sain après 10 min : docker compose logs airflow"
+  sleep 10
+done
+# Sur une base neuve, les tables d'Airflow n'existaient pas au premier passage des droits.
+docker compose run --rm -T --no-deps db-roles >/dev/null
+
+etape "édition"
+if [ -f data/editions/index.html ]; then
+  echo "une édition existe déjà : la prochaine sort à 7 h"
+else
+  run_recent() {
+    docker compose exec -T postgres psql -U "$(lire POSTGRES_USER)" -d "$(lire POSTGRES_DB)" -tAc \
+      "SELECT count(*) FROM runs_clustering WHERE verdict IS NOT NULL AND execute_le > now() - interval '45 minutes'" |
+      tr -d '\r'
+  }
+  if [ "$(run_recent)" = 0 ]; then
+    limite=$((SECONDS + 300))
+    until docker compose exec -T airflow airflow dags trigger collecte_sources >/dev/null 2>&1; do
+      [ $SECONDS -lt $limite ] || echec "impossible de lancer collecte_sources"
+      sleep 10
+    done
+    echo "première collecte lancée (téléchargement du modèle compris)"
+    limite=$((SECONDS + 1200))
+    until [ "$(run_recent)" != 0 ]; do
+      [ $SECONDS -lt $limite ] || echec "pas de regroupement après 20 min : voir collecte_sources dans Airflow"
+      sleep 15
+    done
+  fi
+  docker compose exec -T airflow python -m gazette.matin --hors-horaire ||
+    echec "édition refusée : voir data/editions/controles/"
+fi
+
+etape "terminé"
+duree=$((SECONDS - DEBUT))
+printf '%s env=%s commit=%s duree_s=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(lire GAZETTE_ENV)" \
+  "$(git rev-parse --short HEAD)" "$duree" >>data/deploiements.log || true
+port() { v=$(lire "$1"); echo "${v:-$2}"; }
+echo "Durée totale : $((duree / 60)) min $((duree % 60)) s (ajoutée à data/deploiements.log)"
+echo "Édition      : data/editions/index.html"
+echo "Airflow      : http://localhost:$(port PORT_AIRFLOW 8080)"
+echo "Grafana      : http://localhost:$(port PORT_GRAFANA 3000)"

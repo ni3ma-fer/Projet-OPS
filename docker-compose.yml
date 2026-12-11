@@ -3,14 +3,14 @@ services:
     mem_limit: 1g
     cpus: 1.0
     image: postgres:16-alpine
-    container_name: gazette-postgres
+    container_name: ${GAZETTE_PREFIXE:-gazette}-postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gazette}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD dans .env}
       POSTGRES_DB: ${POSTGRES_DB:-gazette}
       AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?définir AIRFLOW_DB_PASSWORD dans .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${PORT_POSTGRES:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./infra/postgres/init-airflow.sh:/docker-entrypoint-initdb.d/init-airflow.sh:ro
@@ -21,9 +21,9 @@ services:
       retries: 10
 
   droits:   # prépare data/ et le cache des modèles pour l'utilisateur commun, puis s'arrête
-    image: gazette:dev   # construite par le service pipeline
+    image: ${GAZETTE_IMAGE:-gazette:dev}   # construite par le service pipeline
     pull_policy: never
-    container_name: gazette-droits
+    container_name: ${GAZETTE_PREFIXE:-gazette}-droits
     mem_limit: 128m
     cpus: 0.5
     user: "0:0"
@@ -47,9 +47,14 @@ services:
     build:
       context: .
       dockerfile: infra/airflow/Dockerfile
-    image: gazette-airflow:dev
-    container_name: gazette-airflow
-    command: standalone
+    image: ${GAZETTE_AIRFLOW_IMAGE:-gazette-airflow:dev}
+    container_name: ${GAZETTE_PREFIXE:-gazette}-airflow
+    command:
+      - bash
+      - -c
+      - |
+        printf '{"admin": "%s"}' "$$AIRFLOW_ADMIN_PASSWORD" > /opt/airflow/mdp_admin.json
+        exec airflow standalone
     user: "${AIRFLOW_UID:-50000}:0"
     # Après une coupure de la base, des processus d'Airflow peuvent mourir alors que le
     # conteneur reste "Up" : après 5 contrôles ratés de suite (environ 5 min, assez pour
@@ -67,13 +72,17 @@ services:
       retries: 3
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${PORT_AIRFLOW:-8080}:8080"
     environment:
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@postgres:5432/airflow
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"   # le DAG tourne seul, sans clic
-      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"   # dev uniquement : pas de login
+      # Connexion : demandée par défaut ; AIRFLOW_SANS_LOGIN=True (dev) la désactive.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: ${AIRFLOW_SANS_LOGIN:-False}
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/mdp_admin.json
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?lancer bash bin/secrets init}
       DATABASE_URL: postgresql://gazette_collecte:${COLLECTE_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       DATABASE_URL_LECTURE: postgresql://gazette_lecture:${GRAFANA_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       SOURCES_CSV: /opt/airflow/sources.csv
@@ -118,8 +127,8 @@ services:
     mem_limit: 512m
     cpus: 1.0
     build: .
-    image: gazette:dev
-    container_name: gazette-pipeline
+    image: ${GAZETTE_IMAGE:-gazette:dev}
+    container_name: ${GAZETTE_PREFIXE:-gazette}-pipeline
     user: "${AIRFLOW_UID:-50000}:0"   # même utilisateur qu'Airflow : fichiers de data/ partagés
     environment:
       HOME: /tmp
@@ -142,9 +151,9 @@ services:
         condition: service_completed_successfully
 
   migrations:   # crée ou met à jour les tables avec le compte propriétaire, puis s'arrête
-    image: gazette:dev   # construite par le service pipeline
+    image: ${GAZETTE_IMAGE:-gazette:dev}   # construite par le service pipeline
     pull_policy: never
-    container_name: gazette-migrations
+    container_name: ${GAZETTE_PREFIXE:-gazette}-migrations
     mem_limit: 256m
     cpus: 0.5
     command: ["python", "-m", "gazette.migrations"]
@@ -158,8 +167,8 @@ services:
   metriques:
     mem_limit: 256m
     cpus: 0.5
-    image: gazette:dev   # construite par le service pipeline
-    container_name: gazette-metriques
+    image: ${GAZETTE_IMAGE:-gazette:dev}   # construite par le service pipeline
+    container_name: ${GAZETTE_PREFIXE:-gazette}-metriques
     profiles: ["monitoring"]
     command: ["python", "-m", "gazette.exporteur"]
     environment:
@@ -168,7 +177,7 @@ services:
       DATA_DIR: /app/data
       COUT_CLOUD_EUROS: ${COUT_CLOUD_EUROS:-0}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${PORT_METRIQUES:-8000}:8000"
     volumes:
       - ./data:/app/data:ro
     depends_on:
@@ -179,7 +188,7 @@ services:
     mem_limit: 128m
     cpus: 0.25
     image: prom/node-exporter:v1.13.1
-    container_name: gazette-node-exporter
+    container_name: ${GAZETTE_PREFIXE:-gazette}-node-exporter
     profiles: ["monitoring"]
     command: ["--path.rootfs=/host"]
     volumes:
@@ -188,7 +197,7 @@ services:
 
   db-roles:   # joue infra/postgres/roles.sql puis s'arrête
     image: postgres:16-alpine
-    container_name: gazette-db-roles
+    container_name: ${GAZETTE_PREFIXE:-gazette}-db-roles
     mem_limit: 128m
     cpus: 0.5
     environment:
@@ -207,7 +216,7 @@ services:
 
   scan-secrets:   # scanne l'historique git, écrit le résultat pour le tableau de bord
     image: ghcr.io/gitleaks/gitleaks:v8.30.1
-    container_name: gazette-scan-secrets
+    container_name: ${GAZETTE_PREFIXE:-gazette}-scan-secrets
     mem_limit: 512m
     cpus: 1.0
     profiles: ["monitoring"]
@@ -229,7 +238,7 @@ services:
     mem_limit: 256m
     cpus: 0.5
     image: postgres:16-alpine
-    container_name: gazette-sauvegarde
+    container_name: ${GAZETTE_PREFIXE:-gazette}-sauvegarde
     profiles: ["monitoring"]
     environment:
       PGHOST: postgres
@@ -269,14 +278,14 @@ services:
     mem_limit: 512m
     cpus: 0.5
     image: prom/prometheus:v3.13.5
-    container_name: gazette-prometheus
+    container_name: ${GAZETTE_PREFIXE:-gazette}-prometheus
     profiles: ["monitoring"]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
       - --web.external-url=http://localhost:9090
     ports:
-      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:${PORT_PROMETHEUS:-9090}:9090"
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./infra/prometheus/alertes.yml:/etc/prometheus/alertes.yml:ro
@@ -286,7 +295,7 @@ services:
     mem_limit: 128m
     cpus: 0.25
     image: prom/alertmanager:v0.35.1
-    container_name: gazette-alertmanager
+    container_name: ${GAZETTE_PREFIXE:-gazette}-alertmanager
     profiles: ["monitoring"]
     environment:
       SMTP_HOST: ${ALERTE_SMTP_HOST:-localhost}
@@ -301,11 +310,11 @@ services:
       - |
         printf '%s' "$$SMTP_PASSWORD" | tr -d ' ' > /tmp/smtp_password
         sed -e "s|__SMTP_HOST__|$$SMTP_HOST|" -e "s|__SMTP_PORT__|$$SMTP_PORT|" \
-            -e "s|__SMTP_USER__|$$SMTP_USER|" -e "s|__MAIL_FROM__|$${MAIL_FROM:-$$SMTP_USER}|" \
+            -e "s|__SMTP_USER__|$$SMTP_USER|" -e "s|__MAIL_FROM__|$${MAIL_FROM:-$${SMTP_USER:-gazette@localhost}}|" \
             -e "s|__MAIL_TO__|$$MAIL_TO|" /etc/alertmanager/modele.yml > /tmp/alertmanager.yml
         exec /bin/alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager --web.external-url=http://localhost:9093
     ports:
-      - "127.0.0.1:9093:9093"
+      - "127.0.0.1:${PORT_ALERTMANAGER:-9093}:9093"
     volumes:
       - ./infra/alertmanager/alertmanager.yml:/etc/alertmanager/modele.yml:ro
       - alertmanager_data:/alertmanager
@@ -315,7 +324,7 @@ services:
     mem_limit: 768m
     cpus: 1.0
     image: grafana/grafana:13.2.4
-    container_name: gazette-grafana
+    container_name: ${GAZETTE_PREFIXE:-gazette}-grafana
     profiles: ["monitoring"]
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
@@ -325,7 +334,7 @@ services:
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-gazette}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${PORT_GRAFANA:-3000}:3000"
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./infra/grafana/dashboards:/etc/grafana/dashboards:ro
