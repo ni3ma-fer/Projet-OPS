@@ -20,6 +20,27 @@ services:
       timeout: 5s
       retries: 10
 
+  droits:   # prépare data/ et le cache des modèles pour l'utilisateur commun, puis s'arrête
+    image: gazette:dev   # construite par le service pipeline
+    pull_policy: never
+    container_name: gazette-droits
+    mem_limit: 128m
+    cpus: 0.5
+    user: "0:0"
+    environment:
+      UID_APP: ${AIRFLOW_UID:-50000}
+    entrypoint:
+      - sh
+      - -c
+      - |
+        cd /app/data
+        mkdir -p raw etat rapports metriques editions journaux essais relectures
+        chown -R "$$UID_APP:0" raw etat rapports metriques editions journaux essais relectures /app/hf_cache
+        chmod -R ug+rwX,o+rX raw etat rapports metriques editions journaux essais relectures /app/hf_cache
+    volumes:
+      - ./data:/app/data
+      - hf_cache:/app/hf_cache
+
   airflow:
     mem_limit: 5g  # pic mesuré 3,4 Go avec 800 articles (docs/exploitation.md)
     cpus: 2.0
@@ -90,6 +111,8 @@ services:
         condition: service_healthy
       db-roles:
         condition: service_completed_successfully
+      droits:
+        condition: service_completed_successfully
 
   pipeline:
     mem_limit: 512m
@@ -97,7 +120,9 @@ services:
     build: .
     image: gazette:dev
     container_name: gazette-pipeline
+    user: "${AIRFLOW_UID:-50000}:0"   # même utilisateur qu'Airflow : fichiers de data/ partagés
     environment:
+      HOME: /tmp
       DATABASE_URL: postgresql://gazette_collecte:${COLLECTE_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-gazette}
       RAW_DATA_DIR: /app/data/raw
       OUTPUT_DIR: /app/data/editions
@@ -112,6 +137,8 @@ services:
       postgres:
         condition: service_healthy
       db-roles:
+        condition: service_completed_successfully
+      droits:
         condition: service_completed_successfully
 
   migrations:   # crée ou met à jour les tables avec le compte propriétaire, puis s'arrête

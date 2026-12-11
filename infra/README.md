@@ -21,13 +21,14 @@ Règle : **rien n'existe qui ne soit dans le dépôt**. Un geste manuel qui rest
 
 | Geste | Traitement prévu | État |
 |---|---|---|
-| Créer `.env` et choisir les mots de passe | script qui génère des mots de passe aléatoires | à faire |
-| Changer un mot de passe de base déjà créée | script de rotation (`.env` seul ne suffit pas : le volume garde l'ancien) | à faire |
-| `grafana cli admin reset-admin-password` | repris par le script de rotation | à faire |
-| `chmod` sur `data/` (deux conteneurs, deux uid) | droits posés au déploiement par un service | à faire |
+| Créer `.env` et choisir les mots de passe | `bin/secrets init` | fait |
+| Changer un mot de passe de base déjà créée | `bin/secrets rotation` | fait |
+| `grafana cli admin reset-admin-password` | repris par `bin/secrets rotation` | fait |
+| `chmod` sur `data/` (deux conteneurs, deux uid) | un seul utilisateur et le service `droits` | fait |
 | `docker compose up --build`, avec ou sans supervision | `bin/deploy` | à faire |
 | `docker compose restart prometheus` après un changement de règles | `bin/deploy` recharge la configuration | à faire |
-| Droits Actions et protection de `main` sur GitHub | à décrire (Terraform, fournisseur GitHub) ou à documenter ; nécessite le propriétaire du dépôt | à décider |
+| Protection de `main` sur GitHub | `infra/github/` ; à appliquer par le propriétaire du dépôt | code écrit, pas appliqué |
+| Droits d'écriture des Actions | déjà dans `.github/workflows/ci.yml` (`permissions`) : aucun réglage à la main | fait |
 | Mot de passe d'application Gmail | reste manuel (compte Google) : procédure dans `docs/deploiement.md` | à documenter |
 | Crédit Azure for Students | reste manuel (vérification d'identité étudiante) | assumé |
 | Relancer une édition ou une collecte après incident | reste manuel : `docs/runbook.md` | assumé |
@@ -39,4 +40,4 @@ Règle : **rien n'existe qui ne soit dans le dépôt**. Un geste manuel qui rest
 | `container_name` et ports fixes dans `docker-compose.yml` | impossible de monter une copie à côté de l'environnement en service sur la même machine |
 | `SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"` écrit en dur | différence dev/prod qui n'est pas une variable |
 | Images `gazette:dev` construites sur place | la prod ne peut pas choisir une image publiée par la CI |
-| `POSTGRES_PASSWORD` et `AIRFLOW_DB_PASSWORD` : valeurs présentes dans l'historique git (dépôt public) | secrets à changer |
+| `POSTGRES_PASSWORD` et `AIRFLOW_DB_PASSWORD` publiés dans l'historique git | réglé le 11/12 par rotation (`docs/exploitation.md`) |
