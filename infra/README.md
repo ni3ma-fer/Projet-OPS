@@ -41,3 +41,8 @@ Règle : **rien n'existe qui ne soit dans le dépôt**. Un geste manuel qui rest
 | connexion Airflow désactivée en dur | réglé : `AIRFLOW_SANS_LOGIN` |
 | images construites sur place | réglé : `GAZETTE_IMAGE` et `GAZETTE_AIRFLOW_IMAGE` (pas encore testé : aucune image publiée) |
 | `POSTGRES_PASSWORD` et `AIRFLOW_DB_PASSWORD` publiés dans l'historique git | réglé le 11/12 par rotation (`docs/exploitation.md`) |
+
+## Vérifier la dérive
+
+`bash bin/derive` compare ce qui tourne à ce qui est décrit. Fréquence et responsable : `docs/exploitation.md`.
+

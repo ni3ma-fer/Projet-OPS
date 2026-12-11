@@ -52,9 +52,9 @@ case "$(lire GAZETTE_IMAGE)" in
 esac
 
 etape "démarrage des services"
-docker compose up -d --no-build --remove-orphans
-# Ces trois services ne relisent pas leurs fichiers montés tout seuls.
-docker compose up -d --no-build --force-recreate --no-deps prometheus alertmanager grafana
+# Tout est recréé : un conteneur gardé pourrait tourner sur une ancienne image ou avec
+# d'anciens fichiers de configuration. Les données sont dans les volumes et dans data/.
+docker compose up -d --no-build --remove-orphans --force-recreate
 
 etape "attente d'Airflow (1 à 5 min)"
 limite=$((SECONDS + 600))
@@ -90,6 +90,8 @@ else
   docker compose exec -T airflow python -m gazette.matin --hors-horaire ||
     echec "édition non publiée : voir le message ci-dessus et data/editions/controles/"
 fi
+
+bash bin/derive --empreinte
 
 etape "terminé"
 duree=$((SECONDS - DEBUT))

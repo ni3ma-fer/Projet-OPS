@@ -91,3 +91,69 @@ Avec 100 $ de crédit, cela représente **environ 2 mois** d'exploitation, pas 1
 - Une alerte mensuelle plus serrée à **45 $**, pour détecter une dérive avant la fin du crédit.
 - Chaque ressource porte une étiquette `projet=gazette` pour que l'inventaire des coûts soit lisible.
 - Une ressource oubliée est le risque principal : l'inventaire final liste tout ce qui consomme, avec son coût réel, et sert à tout supprimer en fin de module.
+
+## Inventaire des ressources (TD 9)
+
+Ce qui tourne aujourd'hui : un poste de développement, aucune ressource Azure.
+
+| Service | Rôle | Plafond mémoire | Port sur `127.0.0.1` | Données | Depuis |
+|---|---|---|---|---|---|
+| postgres | base métier et base Airflow | 1 Go | 5432 | volume `postgres_data` | TD 2 |
+| airflow | collecte, regroupement, édition | 5 Go | 8080 | `data/`, volume `hf_cache` | TD 2 |
+| metriques | exporteur de métriques | 256 Mo | 8000 | lit `data/` | TD 8 |
+| node-exporter | métriques de la machine | 128 Mo | aucun | – | TD 8 |
+| prometheus | collecte des métriques, règles d'alerte | 512 Mo | 9090 | volume `prometheus_data` (7 jours) | TD 2, règles TD 8 |
+| alertmanager | envoi des alertes | 128 Mo | 9093 | volume `alertmanager_data` | TD 8 |
+| grafana | tableau de bord | 768 Mo | 3000 | volume `grafana_data` | TD 2, tableau TD 8 |
+| sauvegarde | `pg_dump` et éditions, chaque jour | 256 Mo | aucun | `data/sauvegardes` (7 jours) | TD 8 |
+| droits, migrations, db-roles, pipeline, scan-secrets | tâches ponctuelles | 128 à 512 Mo | aucun | – | TD 2 à 9 |
+
+Plafonds des huit services permanents : 8 Go au total. Pic réellement mesuré au TD 8 : environ 3,9 Go.
+
+Hors du poste : le dépôt GitHub public, les images prévues sur ghcr.io (rien de publié tant que `main` n'a pas reçu le code), le compte d'envoi des alertes.
+
+## Coût (TD 9)
+
+| | Montant | Source |
+|---|---|---|
+| Coût réel Azure | **0 $** attendu : aucune ressource créée | **à confirmer dans Cost Management de l'abonnement** (date et montant à noter ici) |
+| Estimation si la VM B2ms (8 Go) tourne en permanence | 730 h × 0,0944 $ = **68,9 $ par mois** | prix France Central relevé le 11/12 sur des sites tiers, à confirmer au calculateur Azure |
+| Disque, adresse IP, stockage | en plus | **à relever** |
+
+L'estimation de 40 à 45 $ plus haut portait sur la B2s de 4 Go, trop petite : elle n'est plus valable.
+
+## Chiffrement (TD 9)
+
+Vérification : `bash scripts/verif_chiffrement.sh`.
+
+| Liaison ou donnée | Chiffré ? | Constat |
+|---|---|---|
+| Vers les sources RSS | oui, TLS | les 24 adresses de `sources.csv` sont en `https`, certificat vérifié par défaut (`urllib`) |
+| Vers le serveur de mail (alertes) | oui, STARTTLS ou TLS | imposé dans `gazette.controles` ; Alertmanager exige TLS par défaut |
+| Entre les services et la base | **non** | réseau Docker interne à la machine ; Grafana a `sslmode: disable` |
+| Vers l'édition | sans objet | fichier local, pas servi sur le réseau ; HTTPS obligatoire au déploiement |
+| Interfaces Airflow, Grafana, Prometheus | **non** (HTTP) | accessibles seulement depuis le poste (`127.0.0.1`) |
+| Base au repos | selon le disque | pas de chiffrement par PostgreSQL ; mots de passe stockés hachés |
+| Sauvegardes au repos | **non** | fichiers `pg_dump` lisibles, sur le même disque que la base |
+
+Risque accepté en local : pas de données personnelles, rien d'exposé sur le réseau. Avant un déploiement : disque chiffré par Azure à vérifier, sauvegardes copiées hors de la VM et chiffrées.
+
+## Optimisation proposée et chiffrée (TD 9)
+
+**Proposée : n'allumer la VM que 3 heures par jour (5 h à 8 h), au lieu de 24.**
+
+| | En permanence | 3 h par jour |
+|---|---|---|
+| Heures facturées par mois | 730 | 90 |
+| Calcul (0,0944 $ l'heure) | 68,9 $ | **8,5 $** |
+| Mois couverts par 100 $ de crédit (calcul seul) | environ 1,5 | environ 11 |
+
+Gain estimé : **environ 60 $ par mois**. Contreparties : la collecte ne tourne que dans la fenêtre (il faut mesurer combien d'articles de moins de 24 h les flux listent encore à 5 h), pas de supervision le reste du temps, démarrage et désallocation à écrire en code. **Pas appliquée ni testée.**
+
+Autres pistes :
+
+| Piste | Gain | Coût |
+|---|---|---|
+| Ne plus publier les ports 5432, 8000 et 9093 | 3 ports fermés sur 6 | plus d'accès direct à la base depuis le poste (`docker compose exec` reste possible) |
+| Utiliser les images publiées par la CI au lieu de les construire | la construction prend 244 s sur les 464 s mesurées ; le gain net (moins le téléchargement) reste à mesurer | publier les images, donc merger dans `main` |
+

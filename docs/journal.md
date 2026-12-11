@@ -74,3 +74,18 @@
 Édition générée à 12 h 20 puis refusée par le seul contrôle `heure_limite` (les 7 autres sont OK : 538 articles, 23 sources, 15 thèmes). La page publiée n'est pas modifiée. Même cause que les jours précédents : le poste est éteint à 7 h.
 
 Journaux avec identifiant de passage vérifiés sur un run manuel de `collecte_sources`. L'évaluation signale une dérive de la silhouette : à revoir si elle se répète le 12/12.
+
+## 2026-12-11 : TD 9, infrastructure en code
+
+**Secrets.** Les mots de passe de `gazette` et `airflow` étaient publiés dans l'historique git. Rotation par `bin/secrets rotation` ; les anciens sont refusés (`scripts/verif_anciens_mdp.sh`).
+
+**Reconstruction de zéro.** Premier essai en échec : sur une base vide, la version du modèle était recalée définitivement et plus aucune édition n'aurait été publiée. Corrigé ; second essai : 7 min 44 s jusqu'à l'édition publiée.
+
+**Alertes reçues depuis la mise en service (relevé du 11/12, à compléter avant le TD 9).**
+
+| Date | Alerte | Cause | Geste |
+|---|---|---|---|
+| 30/11 | contrôle de qualité (mail) | essais des contrôles du TD 4 et premiers rejets | règles ajustées (`docs/qualite.md`) |
+| 10/12, vers 13 h 08 | `EditionNonPubliee` | pas d'édition ce jour (essai refusé par `heure_limite`) | aucun : poste éteint à 7 h |
+| 10/12, 13 h 23 et 13 h 58 | `BaseInjoignable` | panne simulée | runbook D, puis reprise automatique |
+
