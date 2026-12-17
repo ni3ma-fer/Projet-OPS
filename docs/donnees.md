@@ -147,3 +147,69 @@ On ne garde que ce qu'on a le droit de republier : titre, extrait court (300 car
 - **Brut → fichier :** `fichier_brut` donne le fichier JSON Lines d'origine, et `source` mène à la ligne de la table `sources` (URL du flux, état de la collecte).
 - **Article → passage :** `passage_id` donne le passage de qualité, avec son bilan et ses contrôles.
 - **Après les 48 h du brut :** l'`id` et le `lien` restent la preuve d'origine, car `id = sha256(slug + lien)` se recalcule.
+
+## 7. L'édition (TD 7) : contrat de sortie
+
+L'édition est une **page HTML statique**, un seul format en v1. Son contrat est sa structure : un consommateur (un script, un autre site) peut s'appuyer sur les balises, classes et attributs ci-dessous. Version du schéma : **1.0**, lisible dans la page (`<meta name="gazette-schema" content="1.0">`).
+
+### Fichiers et URL stable
+
+Dossier `EDITIONS_DIR` (par défaut `data/editions/`, volume monté dans les conteneurs) :
+
+| Fichier | Contenu |
+|---|---|
+| `AAAA-MM-JJ.html` | L'édition archivée du jour. Jamais écrasée une fois publiée. |
+| `index.html` | **L'URL stable** : toujours la dernière édition publiée. Si une édition est refusée, elle reste celle de la veille. |
+| `brouillons/AAAA-MM-JJ.html` | L'édition générée avant contrôle (gardée même si elle est refusée, pour comprendre). |
+| `controles/AAAA-MM-JJ.json` | Le rapport de livraison : statut, contrôles, valeurs, refus. Une fois l'édition publiée, il n'est plus remplacé. |
+| `controles/historique.jsonl` | Une ligne par exécution, y compris les essais et les refus. |
+
+Rétention : éditions 30 jours en ligne (voir §6) ; brouillons et rapports de contrôle 90 jours, à purger avec les rapports de qualité.
+
+### Schéma 1.0 de la page
+
+| Élément | Attributs / contenu | Règle |
+|---|---|---|
+| `<meta name="gazette-schema">` | `content="1.0"` | Version du schéma. |
+| `<main class="edition">` | `data-date="AAAA-MM-JJ"`, `data-run-id` | Date de l'édition (heure de Paris) et run de regroupement qui a produit les thèmes. |
+| `<section class="theme">` (1 par thème) | `data-rang="1..n"` | Classés du plus gros au plus petit. Au moins 10, 15 visés. |
+| `<h2 class="theme-titre">` | texte | Titre d'un article réel du thème (pas de texte généré). |
+| `<p class="theme-meta">` | « Thème n · N articles · mots-clés : … » | `N` = taille du thème dans le regroupement. |
+| `<li class="article">` (3 à 5 par thème) | `<a href rel="noopener">titre</a>` + `<span class="source" data-type="PQN\|PQR">nom</span>` | Un article par source et par thème ; lien retour vers l'éditeur, sans paramètre de suivi. |
+| `<footer class="couverture">` | 5 couples `<dt>/<dd>` | Articles (fenêtre en heures), Sources (PQN, PQR), Générée le (heure de Paris), Version du modèle, Run. |
+
+Tout texte venant des flux est échappé. On n'affiche que le titre, la source, le lien et la date de génération : jamais d'extrait ni de texte d'article.
+
+**Versionnement.** Ajouter un élément ou un attribut optionnel = version mineure (1.1). Renommer, retirer ou changer le sens d'un élément = version majeure (2.0), annoncée au journal de bord. Un consommateur lit `gazette-schema` et refuse une version majeure inconnue.
+
+### Règles de contenu
+
+- Thèmes : ceux du dernier run publié (`affiche` vrai, au plus 15), version du modèle en service tracée en pied.
+- Articles : au plus un par source et par thème, les mieux classés (probabilité d'appartenance) puis les plus récents.
+- Fraîcheur : seuls les articles publiés depuis moins de 24 h **au moment de la génération** sont retenus. Le regroupement date au plus de la demi-heure précédente et l'édition de 7 h peut lui être postérieure : sans ce filtre, un article en bord de fenêtre ferait échouer le contrôle `fraicheur`.
+- Un thème qui n'atteint pas 3 articles est écarté et listé dans `themes_ecartes` du rapport, jamais publié vide.
+- Un même titre n'est affiché qu'une fois, même si deux journaux le publient (affichage seulement : les deux articles restent en base).
+- Un lien n'apparaît qu'une fois dans l'édition ; les paramètres de suivi (`utm_*`, `at_*`, `ns_*`, `fbclid`, `gclid`, `xtor`) sont retirés.
+
+### Contrôles en sortie
+
+Seuils dans `config/edition.yaml` (à valider en équipe). **Un contrôle en échec bloque la publication** : l'édition reste en brouillon, le rapport dit pourquoi, la commande sort en code 2 et la tâche du DAG est rouge.
+
+| Contrôle | Vérifie | Seuil |
+|---|---|---|
+| `fraicheur` | aucun article affiché de plus de 24 h à la génération | 24 h |
+| `themes_non_vides` | chaque thème a 3 à 5 articles | 3 à 5 |
+| `liens_uniques` | aucun lien affiché deux fois | 0 doublon |
+| `articles_suffisants` | articles dans la fenêtre de 24 h | ≥ 300 |
+| `sources_suffisantes` | sources PQN + PQR dans la fenêtre | ≥ 12 |
+| `themes_suffisants` | thèmes dans l'édition | ≥ 10 |
+| `heure_limite` | génération terminée avant 7 h 30 (Paris), le jour de l'édition | 07:30 |
+| `page_conforme` | la page respecte le schéma 1.0 (méta, date, run, sections, articles, pied) | 0 écart |
+
+Exécution manuelle : `--hors-horaire` rend `heure_limite` non bloquant. Il reste mesuré, listé dans `ignores` du rapport, et n'existe jamais dans l'exécution planifiée.
+
+### Rapport de livraison (`controles/AAAA-MM-JJ.json`)
+
+`statut` (`publiee`, `verifiee`, `refusee`, `deja_publiee`), `date`, `run_id`, `version_modele`, `genere_le`, `termine_le`, `duree_s`, `nb_themes`, `nb_articles_affiches`, `themes_ecartes`, `refus` (noms des contrôles en échec), `ignores`, et `controles` (une entrée par contrôle : `nom`, `ok`, `valeur`, `seuil`, `detail`, `ignore`).
+
+Une exécution tardive le même jour ne remplace pas l'édition de 7 h : statut `deja_publiee`.

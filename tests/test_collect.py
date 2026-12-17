@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from gazette.collect import EXTRAIT_MAX, ecrire_json, nettoyer_extrait, parse, slugifier
+from gazette.collect import EXTRAIT_MAX, ITEMS_MAX, ecrire_json, nettoyer_extrait, parse, slugifier
 
 FIXTURE = Path(__file__).parent / "fixtures" / "liberation.xml"  # capture réelle du 13/11/2026
 
@@ -98,3 +98,10 @@ def test_nettoyer_extrait():
 def test_slugifier():
     assert slugifier("Libération") == "liberation"
     assert slugifier("Le Dauphiné Libéré") == "le-dauphine-libere"
+
+def test_flux_geant_tronque(capsys):
+    entrees = "".join(
+        f"<item><title>t{i}</title><link>https://exemple.fr/{i}</link></item>" for i in range(10_000))
+    flux = f'<rss version="2.0"><channel>{entrees}</channel></rss>'.encode()
+    assert len(parse(flux, "Bavard")) == ITEMS_MAX
+    assert "flux_tronque" in capsys.readouterr().out

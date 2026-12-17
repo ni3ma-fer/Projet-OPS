@@ -150,6 +150,7 @@ pipeline, tâche regrouper_themes : la nouvelle version entre au registre comme 
 tâche evaluer_modele : seuils + dérive → verdict sur chaque run
    ├─ candidate `accepte` → promue `production`, l'ancienne passe `retiree`, ses thèmes sont publiés
    ├─ candidate `recale`  → `recalee`, la version en service continue, alerte mail
+   ├─ trop peu d'articles  → reste `candidat` (base neuve, collecte arrêtée), rejugée au passage suivant
    └─ candidate `revue`   → reste `candidat`, un humain décide (`python -m gazette.registre promouvoir`)
 ```
 

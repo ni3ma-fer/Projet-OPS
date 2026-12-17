@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# La dérive en une commande (TD 9) : ce qui tourne est-il ce qui est décrit dans le dépôt ?
+# Lecture seule. Code de sortie : 0 = aucun écart, 1 = au moins un écart.
+#
+#   bash bin/derive              vérifie
+#   bash bin/derive --empreinte  note les configurations chargées (appelé par bin/deploy)
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export MSYS_NO_PATHCONV=1 COMPOSE_PROFILES=monitoring
+
+EMPREINTE=data/deploiement.empreinte
+empreinte() {  # fichiers lus seulement au démarrage d'un service
+  git ls-files infra/prometheus infra/alertmanager infra/grafana infra/postgres |
+    while IFS= read -r f; do
+      printf '%s %s\n' "$(tr -d '\r' <"$f" | sha256sum | cut -c1-16)" "$f"
+    done
+}
+if [ "${1:-}" = "--empreinte" ]; then
+  mkdir -p data && empreinte >"$EMPREINTE"
+  exit
+fi
+
+ecarts=0
+inconnus=0
+ok() { echo "OK     $*"; }
+ecart() { echo "ÉCART  $*"; ecarts=$((ecarts + 1)); }
+inconnu() { echo "?      $* : non vérifié"; inconnus=$((inconnus + 1)); }
+lire() { { grep "^$1=" .env || true; } | head -n 1 | cut -d= -f2- | tr -d '\r'; }
+requete() {  # requete BASE SQL
+  docker compose exec -T postgres psql -U "$(lire POSTGRES_USER)" -d "$1" -tAc "$2" | tr -d '\r'
+}
+
+docker info >/dev/null 2>&1 || { echo "Docker ne répond pas" >&2; exit 2; }
+
+echo "== Dépôt"
+modifs=$(git status --porcelain -- docker-compose.yml Dockerfile infra config dags src sources.csv bin)
+if [ -z "$modifs" ]; then ok "aucun fichier d'infrastructure modifié hors commit"
+else ecart "modifications non commitées :"; echo "$modifs" | sed 's/^/         /'; fi
+if git fetch -q 2>/dev/null && retard=$(git rev-list --count 'HEAD..@{u}' 2>/dev/null); then
+  if [ "$retard" = 0 ]; then ok "à jour avec le dépôt distant"
+  else ecart "$retard commit(s) du dépôt distant ne sont pas ici"; fi
+else inconnu "retard sur le dépôt distant"; fi
+
+echo "== Services"
+attendus=$(docker compose config --services | tr -d '\r')
+empreintes=$(docker compose config --hash='*' | tr -d '\r')
+avant=$ecarts
+for s in $attendus; do
+  id=$(docker compose ps -a -q "$s" | head -n 1 | tr -d '\r')
+  [ -n "$id" ] || { ecart "$s : décrit, mais aucun conteneur"; continue; }
+  read -r etat code config image ref <<<"$(docker inspect -f \
+    '{{.State.Status}} {{.State.ExitCode}} {{index .Config.Labels "com.docker.compose.config-hash"}} {{.Image}} {{.Config.Image}}' "$id" | tr -d '\r')"
+  case "$s" in
+    droits | migrations | db-roles | pipeline | scan-secrets)
+      [ "$code" = 0 ] || ecart "$s : sorti avec le code $code" ;;
+    *) [ "$etat" = running ] || ecart "$s : $etat au lieu de running" ;;
+  esac
+  voulu=$(awk -v s="$s" '$1 == s { print $2 }' <<<"$empreintes")
+  [ "$config" = "$voulu" ] || ecart "$s : configuration différente de docker-compose.yml et .env"
+  actuelle=$(docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null | tr -d '\r')
+  [ "$image" = "$actuelle" ] || ecart "$s : tourne sur une ancienne image de $ref"
+done
+for s in $(docker compose ps -a --format '{{.Service}}' | tr -d '\r' | sort -u); do
+  grep -qx "$s" <<<"$attendus" || [ "$s" = restauration ] || ecart "$s : tourne, mais n'est pas décrit"
+done
+[ "$ecarts" = "$avant" ] && ok "$(wc -w <<<"$attendus" | tr -d ' ') services conformes (état, configuration, image)"
+
+echo "== Code dans les images"
+liste='find . -type f \( -name "*.py" -o -name "*.sql" \) | LC_ALL=C sort | while IFS= read -r f; do printf "%s %s\n" "$f" "$(tr -d "\r" <"$f" | sha256sum | cut -c1-16)"; done'
+depot=$(cd src/gazette && bash -c "$liste")
+for s in airflow metriques; do
+  image=$(docker compose exec -T "$s" sh -c \
+    "cd \"\$(python -c 'import gazette, os; print(os.path.dirname(gazette.__file__))')\" && $liste" | tr -d '\r')
+  if [ -z "$image" ]; then inconnu "code de $s"
+  elif [ "$image" = "$depot" ]; then ok "$s : même code que src/"
+  else
+    ecart "$s : code différent de src/ :"
+    diff <(echo "$depot") <(echo "$image") | awk '/^[<>]/ { print "         " $2 }' | sort -u
+  fi
+done
+
+echo "== Configurations chargées au démarrage"
+if [ ! -f "$EMPREINTE" ]; then inconnu "aucune empreinte (lancer bash bin/deploy)"
+elif [ "$(empreinte)" = "$(tr -d '\r' <"$EMPREINTE")" ]; then ok "inchangées depuis le dernier déploiement"
+else ecart "fichiers changés depuis le dernier déploiement (bash bin/deploy)"; fi
+
+echo "== Base"
+base=$(lire POSTGRES_DB)
+decrits=$( { echo schema_migrations; cat src/gazette/migrations/*.sql | tr -d '\r' |
+  grep -ioE '^ *create( or replace)? (table|view)( if not exists)? +[a-z_]+' | awk '{ print $NF }'; } | sort -u)
+presents=$(requete "$base" "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")
+if [ -z "$presents" ]; then inconnu "tables"
+else
+  en_trop=$(grep -vxF "$decrits" <<<"$presents")
+  if [ -z "$en_trop" ]; then ok "aucune table ou vue créée à la main"
+  else ecart "tables ou vues hors migrations : $(echo $en_trop)"; fi
+fi
+fichiers=$(ls src/gazette/migrations/*.sql | sed 's|.*/||; s|\.sql$||' | sort)
+appliquees=$(requete "$base" "SELECT version FROM schema_migrations ORDER BY 1" | sort)
+if [ "$fichiers" = "$appliquees" ]; then ok "migrations appliquées = migrations du dépôt"
+else ecart "migrations appliquées différentes de src/gazette/migrations"; fi
+roles=$(requete "$base" "SELECT rolname FROM pg_roles WHERE rolcanlogin AND rolname NOT IN ('$(lire POSTGRES_USER)', 'airflow', 'gazette_collecte', 'gazette_lecture')")
+if [ -z "$roles" ]; then ok "aucun compte de base en plus"
+else ecart "comptes de base non décrits : $(echo $roles)"; fi
+
+echo "== Airflow"
+pause=$(requete airflow "SELECT dag_id FROM dag WHERE is_paused AND NOT is_stale") || inconnu "DAG en pause"
+if [ -z "$pause" ]; then ok "aucun DAG mis en pause à la main"
+else ecart "DAG en pause : $(echo $pause)"; fi
+clics=$(requete airflow "SELECT (SELECT count(*) FROM connection) + (SELECT count(*) FROM variable)")
+if [ "$clics" = 0 ]; then ok "aucune connexion ni variable créée dans l'interface"
+else ecart "${clics:-?} connexion(s) ou variable(s) créées hors dépôt"; fi
+
+echo "== Grafana"
+port=$(lire PORT_GRAFANA)
+api() { printf 'user = "%s:%s"\n' "$(lire GRAFANA_ADMIN_USER)" "$(lire GRAFANA_ADMIN_PASSWORD)" |
+  curl -sf -m 10 -K - "http://127.0.0.1:${port:-3000}$1"; }
+if tableaux=$(api '/api/search?type=dash-db') && sources=$(api '/api/datasources'); then
+  n=$(grep -o '"uid":' <<<"$tableaux" | wc -l | tr -d ' ')
+  d=$(ls infra/grafana/dashboards/*.json | wc -l | tr -d ' ')
+  if [ "$n" = "$d" ]; then ok "$n tableau(x) de bord, comme dans le dépôt"
+  else ecart "$n tableau(x) de bord en service, $d dans le dépôt"; fi
+  n=$(grep -o '"uid":' <<<"$sources" | wc -l | tr -d ' ')
+  d=$(grep -cE '^ +uid:' infra/grafana/provisioning/datasources/datasource.yml)
+  if [ "$n" = "$d" ]; then ok "$n sources de données, comme dans le dépôt"
+  else ecart "$n sources de données en service, $d dans le dépôt"; fi
+else inconnu "Grafana (mot de passe de .env refusé, ou service arrêté)"; fi
+
+echo "== Secrets et variables"
+if [ -z "$(git ls-files .env)" ]; then ok ".env n'est pas suivi par git"
+else ecart ".env est suivi par git"; fi
+noms() { tr -d '\r' <"$1" | grep -oE '^#? ?[A-Z_]+=' | tr -d '# =' | sort -u; }
+en_trop=$(comm -23 <(grep -oE '^[A-Z_]+=' .env | tr -d '=' | sort -u) <(noms .env.example))
+if [ -z "$en_trop" ]; then ok ".env n'a que des variables décrites dans .env.example"
+else ecart "variables de .env absentes de .env.example : $(echo $en_trop)"; fi
+
+echo "== GitHub"
+if reponse=$(curl -sf -m 10 https://api.github.com/repos/ni3ma-fer/Projet-OPS/branches/main); then
+  if grep -qE '"protected": *true' <<<"$reponse"; then ok "main est protégée"
+  else ecart "main n'est pas protégée (décrit dans infra/github/, pas appliqué)"; fi
+else inconnu "protection de main"; fi
+
+echo
+echo "$ecarts écart(s), $inconnus point(s) non vérifié(s) - $(date '+%d/%m/%Y %H:%M'), commit $(git rev-parse --short HEAD)"
+[ "$ecarts" = 0 ]

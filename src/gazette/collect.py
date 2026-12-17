@@ -21,6 +21,7 @@ import feedparser
 
 USER_AGENT = "LaGazette/0.1 (projet etudiant EFREI M2Ops)"
 EXTRAIT_MAX = 300
+ITEMS_MAX = 500  # par flux et par passage ; les flux observés restent bien en dessous
 _TAG_RE = re.compile(r"<[^>]+>")
 _SPACE_RE = re.compile(r"\s+")
 
@@ -71,7 +72,11 @@ def parse(contenu: bytes, source: str) -> list[dict]:
     """Transforme un flux RSS/Atom en liste d'items normalises."""
     flux = feedparser.parse(contenu)
     items = []
-    for entry in flux.entries:
+    if len(flux.entries) > ITEMS_MAX:
+        print(json.dumps({"evenement": "flux_tronque", "source": source,
+                          "recus": len(flux.entries), "gardes": ITEMS_MAX},
+                         ensure_ascii=False), flush=True)
+    for entry in flux.entries[:ITEMS_MAX]:
         lien = entry.get("link")
         titre = (entry.get("title") or "").strip()
         if not lien or not titre:

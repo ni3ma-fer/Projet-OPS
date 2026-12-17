@@ -1,12 +1,23 @@
-"""Journaux structures : une ligne JSON par source et par passage, puis un resume."""
+"""Journaux structures : une ligne JSON par evenement, avec l'identifiant du passage.
+
+``passage`` est l'identifiant du run Airflow : il suit une execution de bout en bout.
+Si JOURNAUX_DIR est defini, les lignes sont aussi regroupees dans un fichier par jour
+(14 jours gardes) : un seul endroit ou chercher, quelle que soit la tache.
+"""
 
 from __future__ import annotations
 
 import json
+import os
+import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from gazette.sources import Resultat
+
+JOURS_GARDES = 14
+_PROCESSUS = uuid.uuid4().hex[:8]  # hors Airflow : un identifiant par commande lancee
 
 
 def ligne_source(resultat: Resultat, bilan: dict) -> dict:
@@ -41,6 +52,24 @@ def resume_passage(bilans: list[dict]) -> dict:
 
 
 def journaliser(ligne: dict) -> None:
-    """Ecrit la ligne en JSON, horodatee, sur la sortie standard (lue par Airflow et Docker)."""
-    horodatage = datetime.now(timezone.utc).isoformat()
-    print(json.dumps({"horodatage": horodatage, **ligne}), flush=True)
+    """Ecrit la ligne en JSON sur la sortie standard et, si demande, dans le journal du jour."""
+    maintenant = datetime.now(timezone.utc)
+    passage = os.getenv("AIRFLOW_CTX_DAG_RUN_ID") or f"manuel-{_PROCESSUS}"
+    texte = json.dumps({"horodatage": maintenant.isoformat(), "passage": passage, **ligne})
+    print(texte, flush=True)
+    dossier = os.getenv("JOURNAUX_DIR")
+    if dossier:
+        _centraliser(Path(dossier), texte, maintenant)
+
+
+def _centraliser(dossier: Path, texte: str, maintenant: datetime) -> None:
+    try:
+        dossier.mkdir(parents=True, exist_ok=True)
+        with (dossier / f"{maintenant.date().isoformat()}.jsonl").open("a", encoding="utf-8") as f:
+            f.write(texte + "\n")
+        limite = (maintenant - timedelta(days=JOURS_GARDES)).date().isoformat()
+        for ancien in dossier.glob("????-??-??.jsonl"):
+            if ancien.stem < limite:
+                ancien.unlink(missing_ok=True)
+    except OSError as erreur:  # un journal illisible ne doit pas arreter la collecte
+        print(json.dumps({"evenement": "journal_erreur", "erreur": str(erreur)[:200]}), flush=True)

@@ -62,6 +62,10 @@ def evaluer_et_decider(conn, runs: list[dict[str, Any]], cfg_eval: dict | None =
             )
             decisions.append(f"version {cand['version']} promue en production")
             publie = cand
+        elif cand["verdict"] == "recale" and "nb_articles" in cand["echecs"]:
+            # Pas assez d'articles (base neuve, collecte arrêtée) : le modèle n'est pas en
+            # cause. La recaler serait définitif et plus aucun thème ne serait publié.
+            decisions.append(f"version {cand['version']} reste candidate : pas assez d'articles")
         elif cand["verdict"] == "recale":
             registre.recaler(conn, cand["version"], "pipeline",
                              f"run recalé : {', '.join(cand['echecs'])}", cand["run_id"])

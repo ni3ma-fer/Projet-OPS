@@ -38,11 +38,14 @@ def appliquer(conn, dossier: Path = DOSSIER) -> list[str]:
     """
     conn.execute("SELECT pg_advisory_lock(%s)", (VERROU,))
     try:
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS schema_migrations ("
-            " version TEXT PRIMARY KEY,"
-            " applique_le TIMESTAMPTZ NOT NULL DEFAULT now())"
-        )
+        # La collecte n'a pas le droit de creer des tables : on ne tente la creation que si
+        # la table manque (CREATE ... IF NOT EXISTS exige le droit meme quand elle existe).
+        if conn.execute("SELECT to_regclass('schema_migrations')").fetchone()[0] is None:
+            conn.execute(
+                "CREATE TABLE schema_migrations ("
+                " version TEXT PRIMARY KEY,"
+                " applique_le TIMESTAMPTZ NOT NULL DEFAULT now())"
+            )
         deja = {ligne[0] for ligne in conn.execute("SELECT version FROM schema_migrations")}
         appliquees = []
         for version, fichier in lister(dossier):

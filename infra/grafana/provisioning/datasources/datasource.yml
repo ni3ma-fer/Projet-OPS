@@ -1,7 +1,23 @@
 apiVersion: 1
+deleteDatasources:  # recrée Prometheus avec un uid fixe, référencé par le tableau de bord
+  - name: Prometheus
+    orgId: 1
 datasources:
   - name: Prometheus
+    uid: prometheus
     type: prometheus
     access: proxy
     url: http://prometheus:9090
     isDefault: true
+  - name: Gazette-SQL
+    uid: gazette_sql
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: postgres:5432
+    user: gazette_lecture
+    jsonData:
+      database: $POSTGRES_DB
+      sslmode: disable
+      postgresVersion: 1600
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

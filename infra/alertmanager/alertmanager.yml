@@ -1,0 +1,20 @@
+# Modèle : les __VALEURS__ sont remplacées au démarrage depuis .env (voir docker-compose.yml).
+# Aucun secret dans le dépôt : le mot de passe SMTP est lu dans un fichier créé au démarrage.
+global:
+  smtp_smarthost: "__SMTP_HOST__:__SMTP_PORT__"
+  smtp_from: "__MAIL_FROM__"
+  smtp_auth_username: "__SMTP_USER__"
+  smtp_auth_password_file: /tmp/smtp_password
+route:
+  receiver: equipe
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 12h
+receivers:
+  - name: equipe
+    email_configs:
+      - to: "__MAIL_TO__"
+        send_resolved: true
+        headers:
+          Subject: '[gazette] {{ .Status | toUpper }} {{ .CommonLabels.alertname }}'

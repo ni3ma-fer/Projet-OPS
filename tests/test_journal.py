@@ -40,3 +40,16 @@ def test_resume_passage_compteurs():
     assert resume["sources"] == 3
     assert resume["par_statut"] == {"ok": 2, "panne": 1}
     assert (resume["recus"], resume["ecrits"], resume["ignores"]) == (16, 4, 12)
+
+
+def test_journal_central_avec_identifiant_de_passage(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("JOURNAUX_DIR", str(tmp_path))
+    monkeypatch.setenv("AIRFLOW_CTX_DAG_RUN_ID", "scheduled__2026-12-10T12:00:00+00:00")
+    (tmp_path / "2000-01-01.jsonl").write_text("{}", encoding="utf-8")
+    journaliser({"evenement": "a"})
+    journaliser({"evenement": "b"})
+    fichiers = sorted(tmp_path.glob("*.jsonl"))
+    assert len(fichiers) == 1  # l'ancien est purge
+    lignes = [json.loads(x) for x in fichiers[0].read_text(encoding="utf-8").splitlines()]
+    assert [x["evenement"] for x in lignes] == ["a", "b"]
+    assert {x["passage"] for x in lignes} == {"scheduled__2026-12-10T12:00:00+00:00"}
